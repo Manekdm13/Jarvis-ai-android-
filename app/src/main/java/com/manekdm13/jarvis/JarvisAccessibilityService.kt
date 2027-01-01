@@ -199,6 +199,10 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun hasDisclosureConsent(): Boolean =
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getBoolean(CONSENT_PREFERENCE_KEY, false)
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     /**
@@ -255,7 +259,8 @@ class JarvisAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_TYPED_TEXT_CHARS = 10_000
         @Volatile private var instance: JarvisAccessibilityService? = null
-        fun isRunning(): Boolean = instance != null
+        internal const val CONSENT_PREFERENCE_KEY = "accessibility_disclosure_v1_accepted"
+        fun isRunning(): Boolean = instance?.hasDisclosureConsent() == true
 
         internal fun readScreen(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
@@ -263,8 +268,9 @@ class JarvisAccessibilityService : AccessibilityService() {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.READ_SCREEN)) {
                 return "Screen reading through Accessibility is restricted to direct user requests."
             }
-            return instance?.readVisibleScreen()
-                ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
+            val service = instance?.takeIf { it.hasDisclosureConsent() }
+                ?: return "Review and accept the in-app screen-access disclosure before using Accessibility."
+            return service.readVisibleScreen()
         }
 
         internal fun tapText(
@@ -273,7 +279,8 @@ class JarvisAccessibilityService : AccessibilityService() {
             userApproved: Boolean = false,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.TAP, userApproved)) return false
-            return instance?.clickText(label) ?: false
+            val service = instance?.takeIf { it.hasDisclosureConsent() } ?: return false
+            return service.clickText(label)
         }
 
         /** The approval surface does not take input focus away from the target app. */
@@ -285,7 +292,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.REQUEST_TEXT_ENTRY_APPROVAL)) return false
             if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
             if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
-            val service = instance ?: return false
+            val service = instance?.takeIf { it.hasDisclosureConsent() } ?: return false
             val root = service.rootInActiveWindow ?: return false
             var focused: AccessibilityNodeInfo? = null
             try {
@@ -306,21 +313,24 @@ class JarvisAccessibilityService : AccessibilityService() {
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.SCROLL)) return false
-            return instance?.scroll(forward) ?: false
+            val service = instance?.takeIf { it.hasDisclosureConsent() } ?: return false
+            return service.scroll(forward)
         }
 
         internal fun globalBack(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
-            return instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
+            val service = instance?.takeIf { it.hasDisclosureConsent() } ?: return false
+            return service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }
 
         internal fun globalHome(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
-            return instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+            val service = instance?.takeIf { it.hasDisclosureConsent() } ?: return false
+            return service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         }
     }
 }
