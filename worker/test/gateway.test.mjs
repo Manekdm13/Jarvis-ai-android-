@@ -440,6 +440,91 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
   } finally { globalThis.fetch = original; }
 });
 
+test("OpenAI Responses API is an explicit opt-in provider and keeps its key server-side", async () => {
+  const original = globalThis.fetch;
+  let call;
+  globalThis.fetch = async (url, init) => {
+    call = {
+      url: String(url),
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body || "{}")),
+    };
+    return response({
+      id: "resp_openai_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output: [{
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "OpenAI direct reply" }],
+      }],
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.reply, "OpenAI direct reply");
+    assert.equal(call.url, "https://api.openai.com/v1/responses");
+    assert.equal(call.headers.get("Authorization"), "Bearer test-openai-secret");
+    assert.equal(call.body.model, "gpt-6.2-sol");
+    assert.equal(call.body.store, false);
+    assert.equal(call.body.input[0].role, "system");
+    assert.equal(call.body.input[1].role, "user");
+    assert.equal(JSON.stringify(data).includes("test-openai-secret"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("OpenAI remains disabled when its API key exists but explicit opt-in is false", async () => {
+  const original = globalThis.fetch;
+  let providerCalls = 0;
+  let aiCalls = 0;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    throw new Error("No paid provider should be called");
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "configured-but-disabled",
+      OPENAI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      WORKERS_AI_ENABLED: "false",
+      AI: { run: async () => { aiCalls++; return { response: "must not run" }; } },
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 503);
+    assert.match(data.error, /No AI provider is configured/);
+    assert.equal(providerCalls, 0);
+    assert.equal(aiCalls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("health reports OpenAI configuration without exposing its key", async () => {
+  const secret = "private-openai-secret";
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({
+    OPENAI_API_KEY: secret,
+    OPENAI_ENABLED: "true",
+  }));
+  const data = await res.json();
+  assert.equal(data.providers.openai, true);
+  assert.equal(JSON.stringify(data).includes(secret), false);
+});
+
 test("Grok Responses API is used as a final provider fallback when configured", async () => {
   const original = globalThis.fetch;
   const calls = [];
