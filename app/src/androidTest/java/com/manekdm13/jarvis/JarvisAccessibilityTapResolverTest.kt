@@ -80,7 +80,7 @@ class JarvisAccessibilityTapResolverTest {
                 ))
                 val root = AccessibilityNodeInfo.obtain(host)
                 try {
-                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId))
+                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", { root.windowId }))
                     assertEquals(0, clickCount)
                 } finally {
                     root.recycle()
