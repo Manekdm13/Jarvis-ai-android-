@@ -56,37 +56,89 @@ internal class LocalModelManager(context: Context) {
                 }
 
                 val temporary = File(modelDirectory, "$MODEL_FILE_NAME.part")
-                temporary.delete()
                 var connection: HttpURLConnection? = null
                 try {
-                    connection = openModelConnection(MODEL_URL)
-                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
-                        "The offline model download exceeded its 15-minute safety deadline."
+                    val existingBytes = if (temporary.isFile) temporary.length() else 0L
+                    if (existingBytes >= MODEL_SIZE_BYTES) {
+                        if (existingBytes == MODEL_SIZE_BYTES &&
+                            LocalModelSecurity.sha256(temporary) == MODEL_SHA256
+                        ) {
+                            requireOnlineAiEnabled()
+                            LocalModelSecurity.promoteAtomically(temporary, modelFile)
+                            check(modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES) {
+                                "The verified model could not be committed to private storage."
+                            }
+                            onProgress(MODEL_SIZE_BYTES, MODEL_SIZE_BYTES)
+                            return@withLock
+                        }
+                        temporary.delete()
+                    }
+
+                    val requestedOffset = LocalModelDownloadResumePolicy.resumeOffset(
+                        if (temporary.isFile) temporary.length() else 0L,
+                        MODEL_SIZE_BYTES
+                    )
+                    connection = openModelConnection(MODEL_URL, requestedOffset)
+                    if (SystemClock.elapsedRealtime() >= downloadDeadline) {
+                        throw java.io.IOException("The offline model download exceeded its 15-minute safety deadline.")
                     }
                     val status = connection.responseCode
-                    check(status == HttpURLConnection.HTTP_OK) {
-                        "Model download returned HTTP $status."
+                    val writeOffset = when {
+                        requestedOffset == 0L && status == HttpURLConnection.HTTP_OK -> 0L
+                        requestedOffset > 0L && status == HttpURLConnection.HTTP_PARTIAL -> {
+                            check(
+                                LocalModelDownloadResumePolicy.isExpectedContentRange(
+                                    connection.getHeaderField("Content-Range"),
+                                    requestedOffset,
+                                    MODEL_SIZE_BYTES
+                                )
+                            ) { "The model server returned an invalid byte range." }
+                            requestedOffset
+                        }
+                        // Some mirrors ignore Range. Their full 200 response is safe
+                        // only when the partial file is truncated before writing.
+                        requestedOffset > 0L && status == HttpURLConnection.HTTP_OK -> {
+                            temporary.delete()
+                            0L
+                        }
+                        else -> throw java.io.IOException("Model download returned HTTP $status.")
                     }
+                    val expectedResponseBytes = LocalModelDownloadResumePolicy.expectedResponseBytes(
+                        writeOffset,
+                        MODEL_SIZE_BYTES
+                    )
                     val declaredLength = connection.getHeaderFieldLong("Content-Length", -1L)
-                    check(declaredLength == -1L || declaredLength == MODEL_SIZE_BYTES) {
-                        "The model server reported an unexpected file size."
+                    check(declaredLength == -1L || declaredLength == expectedResponseBytes) {
+                        "The model server reported an unexpected response size."
                     }
+
                     val digest = MessageDigest.getInstance("SHA-256")
-                    var total = 0L
+                    if (writeOffset > 0L) {
+                        temporary.inputStream().buffered().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                digest.update(buffer, 0, count)
+                            }
+                        }
+                    }
+                    var total = writeOffset
+                    onProgress(total, MODEL_SIZE_BYTES)
                     connection.inputStream.use { input ->
-                        FileOutputStream(temporary).use { fileOutput ->
+                        FileOutputStream(temporary, writeOffset > 0L).use { fileOutput ->
                             val output = fileOutput.buffered(128 * 1024)
                             try {
                                 val buffer = ByteArray(128 * 1024)
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
-                                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
-                                        "The offline model download exceeded its 15-minute safety deadline."
+                                    if (SystemClock.elapsedRealtime() >= downloadDeadline) {
+                                        throw java.io.IOException("The offline model download exceeded its 15-minute safety deadline.")
                                     }
                                     val count = input.read(buffer)
                                     if (count < 0) break
-                                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
-                                        "The offline model download exceeded its 15-minute safety deadline."
+                                    if (SystemClock.elapsedRealtime() >= downloadDeadline) {
+                                        throw java.io.IOException("The offline model download exceeded its 15-minute safety deadline.")
                                     }
                                     total += count
                                     check(total <= MODEL_SIZE_BYTES) {
@@ -112,16 +164,26 @@ internal class LocalModelManager(context: Context) {
                     check(actualDigest == MODEL_SHA256) {
                         "The downloaded model failed its pinned SHA-256 integrity check."
                     }
-                    // Recheck after transfer and digest verification: the owner may
-                    // have switched to Offline-only while the bytes were being read.
-                    requireOnlineAiEnabled()
-                    // Never silently downgrade to a non-atomic replacement. If the
-                    // filesystem cannot atomically promote the verified artifact, keep
-                    // the previous model intact and fail with the partial file cleaned up.
+                    // A mode change aborts active network connections. If it occurs
+                    // after the last byte, keep the verified .part file for a later
+                    // explicitly online retry rather than discarding 328 MiB.
+                    try {
+                        requireOnlineAiEnabled()
+                    } catch (error: IllegalStateException) {
+                        throw java.io.IOException("Model promotion paused because online AI is disabled.", error)
+                    }
                     LocalModelSecurity.promoteAtomically(temporary, modelFile)
                     check(modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES) {
                         "The verified model could not be committed to private storage."
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    // Keep the untrusted partial bytes only as a resumable prefix.
+                    // They are rehashed and the final full-file SHA-256 is mandatory.
+                    throw cancelled
+                } catch (error: java.io.IOException) {
+                    // Transient network, deadline, or filesystem interruption: retain
+                    // the prefix so the next explicit download can resume it safely.
+                    throw error
                 } catch (error: Throwable) {
                     temporary.delete()
                     throw error
@@ -142,7 +204,7 @@ internal class LocalModelManager(context: Context) {
     private fun availableBytes(): Long =
         StatFs(appContext.filesDir.absolutePath).availableBytes
 
-    private fun openModelConnection(initialUrl: String): HttpURLConnection {
+    private fun openModelConnection(initialUrl: String, rangeStart: Long = 0L): HttpURLConnection {
         var current = URL(initialUrl)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             val uri = current.toURI()
@@ -161,6 +223,7 @@ internal class LocalModelManager(context: Context) {
                         setRequestProperty("Accept", "application/octet-stream")
                         setRequestProperty("Accept-Encoding", "identity")
                         setRequestProperty("User-Agent", "JARVIS-Android-Model-Installer")
+                        if (rangeStart > 0L) setRequestProperty("Range", "bytes=$rangeStart-")
                     }
                 }
             )
