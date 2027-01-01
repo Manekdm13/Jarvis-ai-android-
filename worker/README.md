@@ -9,7 +9,7 @@ The provider order is task-aware and direct-to-provider. JARVIS calls each provi
 - General chat: Gemini → Groq → OpenAI (only when `OPENAI_ENABLED=true`) → Workers AI (only when `WORKERS_AI_ENABLED=true`) → Grok (only when `GROK_ENABLED=true`).
 - Technical/coding prompts: Groq → Gemini → OpenAI (only when enabled) → Workers AI (only when enabled) → Grok (only when enabled).
 - Complex prompts use the first two available providers for independent drafts and the third as the council chair; when enabled, OpenAI is positioned as the chair without displacing the existing free-first routine fallback.
-- OpenAI requires both the `OPENAI_API_KEY` Worker secret and `OPENAI_ENABLED=true`; it is disabled by default. The default model is `gpt-6.2-sol` and can be overridden with `OPENAI_MODEL`. OpenAI API usage is billable; enabling it is an explicit cost decision.
+- OpenAI requires both the `OPENAI_API_KEY` Worker secret and `OPENAI_ENABLED=true`; it is disabled by default. The default model is `gpt-6.2-sol` and can be overridden with `OPENAI_MODEL`. OpenAI API usage is billed separately from a ChatGPT subscription; enabling it is an explicit cost decision. See [OpenAI's billing explanation](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
 - Grok requires both `GROK_API_KEY` and `GROK_ENABLED=true`; it is disabled by default.
 - Workers AI requires the `AI` binding and `WORKERS_AI_ENABLED=true`; it is disabled by default to prevent unexpected usage or overage charges.
 
