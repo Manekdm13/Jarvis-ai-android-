@@ -32,7 +32,7 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install pinned P-256 signing dependency for signed gateway tests
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
@@ -67,7 +67,7 @@ jobs:
       - name: Test Android release source and signing gates
         run: python3 -m unittest discover -s tests -p 'test_android_release_gate.py' -v
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install root JavaScript dependencies from the committed lockfile
@@ -96,7 +96,7 @@ jobs:
         working-directory: worker
         run: npx wrangler deploy --dry-run --outdir dist
       - name: Upload compiled Worker bundle for release deployment
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-worker-bundle
           path: worker/dist/**
@@ -111,7 +111,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Exercise deterministic patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
       - name: Install pinned signing dependency for optional live smoke
@@ -131,15 +131,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Validate Gradle wrapper JAR
         uses: gradle/actions/wrapper-validation@v6
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -188,7 +188,7 @@ jobs:
           grep -F 'guava:33.7.2-android' guava-dependency.log
       - name: Upload Android build diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-android-build-diagnostics
           path: |
@@ -210,7 +210,7 @@ jobs:
           printf '%s\n' "$RELEASE_BADGING" | grep -F "versionName='0.3.3'"
           echo "Verified unsigned release variant package identity. This is not a signed or installable release."
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -239,22 +239,22 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Diagnose runner disk space
         run: |
           df -h
           df -i
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
       - name: Enable and verify KVM
@@ -296,7 +296,7 @@ jobs:
 
       - name: Upload emulator logs and test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-emulator-diagnostics
           path: |
@@ -352,16 +352,16 @@ jobs:
       JARVIS_STORE_FILE: ${{ github.workspace }}/app/jarvis-release-signing.jks
     steps:
       - name: Check out main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
       - name: Validate release signing secrets and materialize keystore
@@ -439,7 +439,7 @@ jobs:
           test "$PRIOR_CERT" = "$NEW_CERT"
           echo "Verified upgrade signer matches published $PRIOR_TAG; versionCode=$CODE."
       - name: Upload signed installable APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-signed-installable-apk
           path: app/build/outputs/apk/release/app-release.apk
