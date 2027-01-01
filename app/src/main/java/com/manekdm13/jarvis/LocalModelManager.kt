@@ -29,6 +29,11 @@ internal class LocalModelManager(context: Context) {
     val modelFile: File
         get() = File(modelDirectory, MODEL_FILE_NAME)
 
+    fun partialDownloadBytes(): Long {
+        val partial = File(modelDirectory, "$MODEL_FILE_NAME.part")
+        return partial.takeIf { it.isFile && it.length() in 1 until MODEL_SIZE_BYTES }?.length() ?: 0L
+    }
+
     fun isDownloaded(): Boolean =
         modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES
 
