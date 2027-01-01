@@ -148,7 +148,7 @@ internal object AiGatewayClient {
                 return "Gateway responded, but did not confirm paired-device authentication."
             }
             val providers = json.optJSONObject("providers")
-            val configured = listOf("gemini", "groq", "workers_ai", "grok")
+            val configured = listOf("gemini", "groq", "openai", "workers_ai", "grok")
                 .filter { providers?.optBoolean(it, false) == true }
             val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
             val browserStatus = when {
