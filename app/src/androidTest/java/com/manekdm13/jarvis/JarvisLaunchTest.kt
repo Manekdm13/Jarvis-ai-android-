@@ -507,4 +507,22 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("Cancel").performClick()
     }
 
+
+    @Test
+    fun notificationReadingFailsClosedWhenConsentPreferenceIsCorrupted() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(preferences.edit().putString(key, "invalid-consent-state").commit())
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            preferences.edit().remove(key).commit()
+        }
+    }
+
 }
