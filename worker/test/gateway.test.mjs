@@ -486,6 +486,43 @@ test("OpenAI Responses API is an explicit opt-in provider and keeps its key serv
   }
 });
 
+test("routine chat tries free-first providers before optional OpenAI", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async url => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) return response({ error: { message: "Gemini unavailable" } }, 503);
+    if (target.includes("api.groq.com")) return response({ error: { message: "Groq unavailable" } }, 503);
+    return response({
+      id: "resp_openai_fallback_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: "OpenAI fallback reply",
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.reply, "OpenAI fallback reply");
+    assert.deepEqual(calls, [
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://api.groq.com/openai/v1/chat/completions",
+      "https://api.openai.com/v1/responses",
+    ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("OpenAI is the independent council chair for complex tasks when explicitly enabled", async () => {
   const original = globalThis.fetch;
   const calls = [];
