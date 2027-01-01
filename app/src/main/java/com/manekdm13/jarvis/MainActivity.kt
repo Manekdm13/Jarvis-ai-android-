@@ -2665,7 +2665,7 @@ internal fun resolvePhoneAction(
             Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)))
         )
     }
-    if (command == "call" || command.contains("open phone") || command.contains("dialer")) {
+    if (command == "call" || command.contains("dialer")) {
         return approval("Open phone dialer", "JARVIS will open the dialer, not place a call.", Intent(Intent.ACTION_DIAL))
     }
     if (command.startsWith("set alarm") || command.startsWith("alarm")) {
