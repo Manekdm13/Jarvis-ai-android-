@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.text.SimpleDateFormat
@@ -9,19 +10,46 @@ import java.util.Locale
 /** Short in-memory notification digest. Notification text is not persisted by this service. */
 class JarvisNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (!hasDisclosureConsent()) {
+            synchronized(lock) { recent.clear() }
+            return
+        }
         val item = sbn ?: return
         val extras = item.notification.extras
-        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence("android.bigText")?.toString()?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
+        val text = (
+            extras.getCharSequence("android.bigText")?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+            ).take(2_000)
         if (title.isBlank() && text.isBlank()) return
         synchronized(lock) {
+            // Recheck under the same lock used by digest/withdrawal so a notification
+            // racing with consent withdrawal cannot repopulate the in-memory buffer.
+            if (!hasDisclosureConsent()) {
+                recent.clear()
+                return@synchronized
+            }
             recent.removeAll { it.key == item.key }
             recent.add(0, Notice(item.key, item.packageName, title, text, item.postTime))
             while (recent.size > 30) recent.removeAt(recent.lastIndex)
         }
     }
+    override fun onListenerDisconnected() {
+        synchronized(lock) { recent.clear() }
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        synchronized(lock) { recent.clear() }
+        super.onDestroy()
+    }
+
+    private fun hasDisclosureConsent(): Boolean = runCatching {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getBoolean(CONSENT_PREFERENCE_KEY, false)
+    }.getOrDefault(false)
+
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
         synchronized(lock) { recent.removeAll { it.key == sbn.key } }
@@ -30,13 +58,25 @@ class JarvisNotificationListener : NotificationListenerService() {
         private data class Notice(val key: String, val packageName: String, val title: String, val text: String, val time: Long)
         private val lock = Any()
         private val recent = mutableListOf<Notice>()
-        fun digest(): String = synchronized(lock) {
+        internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
+
+        fun digest(context: Context): String {
+            val accepted = runCatching {
+                context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+                    .getBoolean(CONSENT_PREFERENCE_KEY, false)
+            }.getOrDefault(false)
+            if (!accepted) {
+                synchronized(lock) { recent.clear() }
+                return "Review and accept the notification-access disclosure before reading notifications."
+            }
+            return synchronized(lock) {
             if (recent.isEmpty()) return@synchronized "No notifications observed since notification access was enabled."
             val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
             recent.take(20).joinToString("\n\n") {
                 val app = it.packageName.substringAfterLast('.')
                 val heading = it.title.ifBlank { app }
                 "[$app • ${clock.format(Date(it.time))}] $heading\n${it.text}".take(900)
+            }
             }
         }
     }
