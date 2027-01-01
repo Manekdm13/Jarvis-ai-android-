@@ -5,9 +5,8 @@ import org.junit.Test
 
 class LocalModelSamplingPolicyTest {
     @Test fun usesQwenRecommendedThinkingModeSampling() {
-        val sampler = LocalModelSamplingPolicy.samplerConfig
-        assertEquals(20, sampler.topK)
-        assertEquals(0.95, sampler.topP, 0.000001)
-        assertEquals(0.6, sampler.temperature, 0.000001)
+        assertEquals(20, LocalModelSamplingPolicy.topK)
+        assertEquals(0.95, LocalModelSamplingPolicy.topP, 0.000001)
+        assertEquals(0.6, LocalModelSamplingPolicy.temperature, 0.000001)
     }
 }
