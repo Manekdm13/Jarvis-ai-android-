@@ -92,25 +92,24 @@ internal class LocalModelManager(context: Context) {
                         throw java.io.IOException("The offline model download exceeded its 15-minute safety deadline.")
                     }
                     val status = connection.responseCode
-                    val writeOffset = when {
-                        requestedOffset == 0L && status == HttpURLConnection.HTTP_OK -> 0L
-                        requestedOffset > 0L && status == HttpURLConnection.HTTP_PARTIAL -> {
-                            check(
-                                LocalModelDownloadResumePolicy.isExpectedContentRange(
-                                    connection.getHeaderField("Content-Range"),
-                                    requestedOffset,
-                                    MODEL_SIZE_BYTES
-                                )
-                            ) { "The model server returned an invalid byte range." }
-                            requestedOffset
-                        }
-                        // Some mirrors ignore Range. Their full 200 response is safe
-                        // only when the partial file is truncated before writing.
-                        requestedOffset > 0L && status == HttpURLConnection.HTTP_OK -> {
-                            temporary.delete()
-                            0L
-                        }
-                        else -> throw java.io.IOException("Model download returned HTTP $status.")
+                    val writeOffset = LocalModelDownloadResumePolicy.writeOffset(
+                        status,
+                        requestedOffset,
+                        MODEL_SIZE_BYTES
+                    ) ?: throw java.io.IOException("Model download returned HTTP $status.")
+                    if (status == HttpURLConnection.HTTP_PARTIAL) {
+                        check(
+                            LocalModelDownloadResumePolicy.isExpectedContentRange(
+                                connection.getHeaderField("Content-Range"),
+                                requestedOffset,
+                                MODEL_SIZE_BYTES
+                            )
+                        ) { "The model server returned an invalid byte range." }
+                    }
+                    // Some mirrors ignore Range. Their full 200 response is safe
+                    // only when the partial file is truncated before writing.
+                    if (requestedOffset > 0L && status == HttpURLConnection.HTTP_OK) {
+                        temporary.delete()
                     }
                     val expectedResponseBytes = LocalModelDownloadResumePolicy.expectedResponseBytes(
                         writeOffset,
