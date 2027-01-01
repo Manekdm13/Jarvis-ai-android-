@@ -2160,7 +2160,7 @@ export default {
     };
     const order = providerOrder(message, env).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Configure a direct Gemini or Groq API, or explicitly enable an optional fallback provider." }, 503);
+      return json({ error: "No AI provider is configured. Configure Gemini or Groq, or explicitly enable OpenAI, Workers AI, or Grok." }, 503);
     }
 
     // Brain plans at most four sequential registered-tool steps. The router
@@ -2555,6 +2555,6 @@ export default {
       }
     }
 
-    return json({ error: "All configured free AI providers are temporarily unavailable.", details: failures }, 502);
+    return json({ error: "All configured AI providers are temporarily unavailable.", details: failures }, 502);
   },
 };
