@@ -1496,7 +1496,7 @@ private fun JarvisApp(
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("QUICK ACTIONS", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { selectedTab = "chat"; input = "Scan gallery" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Scan gallery") }
+                                OutlinedButton(onClick = { requestGalleryAccess("select gallery media") }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Select media") }
                                 OutlinedButton(onClick = { selectedTab = "chat"; input = "Check notifications" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Notifications") }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1925,7 +1925,7 @@ private fun JarvisApp(
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("PERSONAL FILES & GALLERY", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
-                                "Gallery indexing reads file names, sizes and dates only. Shared-folder access lets JARVIS list files and read supported plain-text documents. You choose the folder once; Android still protects private app data.",
+                                "JARVIS indexes metadata only for photos and videos you explicitly select in the Android system picker. It does not scan the entire gallery. Shared-folder access uses the Storage Access Framework.",
                                 color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -2035,7 +2035,8 @@ private fun JarvisApp(
                             Text("PERSONAL LIBRARY", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                             Text("Your files, within your control.", color = Color(0xFFF4F4F4), style = MaterialTheme.typography.headlineSmall)
                             Text("Connect your gallery or share a folder once. JARVIS can index available gallery metadata, list shared files, read supported text files, and open matching files.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { requestGalleryAccess(); libraryStatus = "Review Android's media permission prompt." }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Connect gallery") }
+                            Text("Selected filenames and metadata appear in this conversation and may be sent to your configured AI provider in Online mode. Offline-only mode blocks JARVIS-owned network AI.", color = Color(0xFFA6A6A6), style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = { requestGalleryAccess("select gallery media") }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Select photos/videos") }
                             OutlinedButton(onClick = { folderPicker.launch(null) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (JarvisPersonalLibrary.savedFolder(context) != null) "Change shared folder" else "Choose folder") }
                             OutlinedButton(onClick = { input = "Scan gallery"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index gallery") }
                             OutlinedButton(onClick = { input = "Scan files"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index shared files") }
