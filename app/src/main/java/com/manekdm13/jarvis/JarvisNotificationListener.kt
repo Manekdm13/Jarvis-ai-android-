@@ -16,12 +16,20 @@ class JarvisNotificationListener : NotificationListenerService() {
         }
         val item = sbn ?: return
         val extras = item.notification.extras
-        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence("android.bigText")?.toString()?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
+        val text = (
+            extras.getCharSequence("android.bigText")?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+            ).take(2_000)
         if (title.isBlank() && text.isBlank()) return
         synchronized(lock) {
+            // Recheck under the same lock used by digest/withdrawal so a notification
+            // racing with consent withdrawal cannot repopulate the in-memory buffer.
+            if (!hasDisclosureConsent()) {
+                recent.clear()
+                return@synchronized
+            }
             recent.removeAll { it.key == item.key }
             recent.add(0, Notice(item.key, item.packageName, title, text, item.postTime))
             while (recent.size > 30) recent.removeAt(recent.lastIndex)
