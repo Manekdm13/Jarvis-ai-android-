@@ -212,11 +212,15 @@ class JarvisAccessibilityService : AccessibilityService() {
                 root,
                 label,
                 activeWindowId = {
-                    val activeRoot = rootInActiveWindow ?: return@performTap -1
-                    try {
-                        activeRoot.windowId
-                    } finally {
-                        activeRoot.recycle()
+                    val activeRoot = rootInActiveWindow
+                    if (activeRoot == null) {
+                        -1
+                    } else {
+                        try {
+                            activeRoot.windowId
+                        } finally {
+                            activeRoot.recycle()
+                        }
                     }
                 }
             )
