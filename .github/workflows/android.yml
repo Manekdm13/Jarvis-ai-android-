@@ -19,10 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  # One active run per PR; GitHub replaces only the pending run with the newest head.
-  # This preserves in-progress tests while preventing stale queued emulator runs.
+  # Cancel superseded PR runs so a hung emulator from an old commit cannot block
+  # validation of the newest source tree. The latest commit always gets the slot.
   group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   worker-typecheck:
