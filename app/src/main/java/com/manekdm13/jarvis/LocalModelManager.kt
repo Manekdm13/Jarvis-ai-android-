@@ -23,7 +23,7 @@ import java.security.MessageDigest
  * The model is deliberately not bundled in the APK.
  */
 internal class LocalModelManager(context: Context) {
-    private val appContext = context.applicationContext
+    private val appContext = context.applicationContext ?: context
     private val downloadMutex = Mutex()
     private val modelDirectory = File(appContext.filesDir, "models")
     val modelFile: File
