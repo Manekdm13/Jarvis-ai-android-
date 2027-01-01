@@ -6,8 +6,10 @@ This Cloudflare Worker keeps provider API keys off the Android APK and GitHub. C
 
 The provider order is task-aware and direct-to-provider. JARVIS calls each provider's official API directly; no model aggregator or broker is in the routing path. Providers without credentials are skipped. Optional providers that may consume paid quota are also disabled unless explicitly enabled:
 
-- General chat: Gemini → Groq → Workers AI (only when `WORKERS_AI_ENABLED=true`) → Grok (only when `GROK_ENABLED=true`).
-- Technical/coding prompts: Groq → Gemini → Workers AI (only when enabled) → Grok (only when enabled).
+- General chat: Gemini → Groq → OpenAI (only when `OPENAI_ENABLED=true`) → Workers AI (only when `WORKERS_AI_ENABLED=true`) → Grok (only when `GROK_ENABLED=true`).
+- Technical/coding prompts: Groq → Gemini → OpenAI (only when enabled) → Workers AI (only when enabled) → Grok (only when enabled).
+- Complex prompts use the first two available providers for independent drafts and the third as the council chair; when enabled, OpenAI is positioned as the chair without displacing the existing free-first routine fallback.
+- OpenAI requires both the `OPENAI_API_KEY` Worker secret and `OPENAI_ENABLED=true`; it is disabled by default. The default model is `gpt-6.2-sol` and can be overridden with `OPENAI_MODEL`. OpenAI API usage is billable; enabling it is an explicit cost decision.
 - Grok requires both `GROK_API_KEY` and `GROK_ENABLED=true`; it is disabled by default.
 - Workers AI requires the `AI` binding and `WORKERS_AI_ENABLED=true`; it is disabled by default to prevent unexpected usage or overage charges.
 
@@ -16,6 +18,7 @@ Current default model identifiers are configured in `wrangler.toml`:
 - Gemini: `gemini-3.5-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
 - Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding. This is an optional fallback; it is disabled by default.
+- OpenAI: `gpt-6.2-sol` through the OpenAI Responses API (Worker secret: `OPENAI_API_KEY`; explicit opt-in: `OPENAI_ENABLED=true`; optional model override: `OPENAI_MODEL`). This provider is optional and billable; the key is never sent to Android.
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
@@ -41,10 +44,11 @@ Only configure providers you intend to use:
 
 ```sh
 npx wrangler secret put GROQ_API_KEY
+npx wrangler secret put OPENAI_API_KEY
 npx wrangler secret put GROK_API_KEY
 ```
 
-The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `GROK_MODEL`, and `WORKERS_AI_MODEL`. The explicit enable flags `GROK_ENABLED` and `WORKERS_AI_ENABLED` default to `false`; setting either to `true` opts into that provider. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app. Cloudflare's Workers AI Free plan currently includes 10,000 neurons per day; usage beyond that on a Paid plan is billable. Keep Workers AI disabled unless that usage is explicitly approved. See [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `GROK_MODEL`, and `WORKERS_AI_MODEL`. The explicit enable flags `OPENAI_ENABLED`, `GROK_ENABLED` and `WORKERS_AI_ENABLED` default to `false`; setting one to `true` opts into that provider. Configure the OpenAI secret and flag only after approving its API spend. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app. Cloudflare's Workers AI Free plan currently includes 10,000 neurons per day; usage beyond that on a Paid plan is billable. Keep Workers AI disabled unless that usage is explicitly approved. See [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
 
 ## Cloudflare Browser Run web research (default)
 
