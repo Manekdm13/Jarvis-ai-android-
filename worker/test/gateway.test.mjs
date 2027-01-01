@@ -486,6 +486,44 @@ test("OpenAI Responses API is an explicit opt-in provider and keeps its key serv
   }
 });
 
+test("OpenAI patch mode requests strict structured output", async () => {
+  const original = globalThis.fetch;
+  let capturedBody;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_openai_patch_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: JSON.stringify({ summary: "Safe patch", patch: "diff --git a/example b/example" }),
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Prepare a small verified patch",
+      outputFormat: "jarvis_patch_v1",
+    }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(JSON.parse(data.reply).summary, "Safe patch");
+    assert.equal(capturedBody.text.format.type, "json_schema");
+    assert.equal(capturedBody.text.format.name, "jarvis_patch_v1");
+    assert.equal(capturedBody.text.format.strict, true);
+    assert.equal(capturedBody.store, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("OpenAI remains disabled when its API key exists but explicit opt-in is false", async () => {
   const original = globalThis.fetch;
   let providerCalls = 0;
