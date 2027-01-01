@@ -2746,10 +2746,16 @@ internal fun resolvePhoneAction(
             matches.singleOrNull()?.packageName
                 ?: return null to "I couldn't find an installed app named '$requested'. Try its exact name from your app drawer."
         }
-        val appIntent = knownIntent ?: context.packageManager.getLaunchIntentForPackage(packageName)
+        val launcherActivity = context.packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName),
+            0
+        ).firstOrNull { it.activityInfo?.packageName == packageName }?.activityInfo
             ?: return null to "Android could not launch '$requested' on this device."
-        // Restrict implicit launcher intents to the package resolved from the owner's request.
-        appIntent.setPackage(packageName)
+        // Build an explicit component; never leave app launch to an implicit resolver.
+        val appIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(android.content.ComponentName(packageName, launcherActivity.name))
+            .setPackage(packageName)
         val appLabel = launchableApps.firstOrNull { it.packageName == packageName }?.label ?: requested
         return approval(
             "Open $appLabel",
