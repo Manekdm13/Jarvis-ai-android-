@@ -144,7 +144,11 @@ internal class LiteRtLocalAiProvider(
             ConversationConfig(
                 systemInstruction = Contents.of(SYSTEM_INSTRUCTION),
                 maxOutputToken = MAX_OUTPUT_TOKENS,
-                samplerConfig = LocalModelSamplingPolicy.samplerConfig,
+                samplerConfig = SamplerConfig(
+                    topK = LocalModelSamplingPolicy.topK,
+                    topP = LocalModelSamplingPolicy.topP,
+                    temperature = LocalModelSamplingPolicy.temperature
+                ),
                 thinkingConfig = ThinkingConfig(
                     enableThinking = true,
                     thinkingTokenBudget = MAX_THINKING_TOKENS
@@ -489,7 +493,10 @@ internal class LiteRtLocalAiProvider(
  * Explicit sampling avoids relying on runtime defaults.
  */
 internal object LocalModelSamplingPolicy {
-    val samplerConfig = SamplerConfig(topK = 20, topP = 0.95, temperature = 0.6)
+    // Keep policy data free of LiteRT classes so JVM unit tests can run on JDK 17.
+    const val topK = 20
+    const val topP = 0.95
+    const val temperature = 0.6
 }
 
 
