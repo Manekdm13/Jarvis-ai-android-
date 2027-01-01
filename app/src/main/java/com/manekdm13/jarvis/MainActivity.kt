@@ -658,6 +658,8 @@ private fun JarvisApp(
     var showSettings by remember { mutableStateOf(false) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var accessibilityConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisAccessibilityService.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
+    var showNotificationDisclosure by remember { mutableStateOf(false) }
+    var notificationConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
     var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
     LaunchedEffect(selectedTab) {
@@ -1050,7 +1052,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("check notifications", "read notifications", "show notifications", "summarize notifications") -> {
-                record(question, JarvisNotificationListener.digest())
+                record(question, JarvisNotificationListener.digest(context))
                 return
             }
             normalizedCommand == "scroll down" -> {
@@ -1424,6 +1426,34 @@ private fun JarvisApp(
                             Text("Screen text may be included in this conversation and sent to your configured AI provider when Online AI mode is enabled. Offline-only mode blocks JARVIS-owned network AI. You can disable screen access at any time in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = { showAccessibilityDisclosure = true }) {
                                 Text(if (accessibilityConsentAccepted) "Review screen-access consent" else "Review & consent to optional screen access")
+                            }
+                            if (accessibilityConsentAccepted) {
+                                TextButton(onClick = {
+                                    val saved = runCatching { settings.edit().putBoolean(JarvisAccessibilityService.CONSENT_PREFERENCE_KEY, false).commit() }.getOrDefault(false)
+                                    if (saved) accessibilityConsentAccepted = false
+                                }) { Text("Withdraw screen-access consent") }
+                            }
+                        }
+                    }
+                }
+
+                if (selectedTab == "chat" || selectedTab == "home") {
+                    Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF202020)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("NOTIFICATION ACCESS & PRIVACY", color = Color(0xFFE2E2E2), style = MaterialTheme.typography.labelMedium)
+                            Text("Optional notification access reads app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and includes them in chat only when you directly ask it to check notifications.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("If Online AI mode is enabled, the requested digest may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { showNotificationDisclosure = true }) {
+                                Text(if (notificationConsentAccepted) "Review notification-access consent" else "Review & consent to optional notification access")
+                            }
+                            if (notificationConsentAccepted) {
+                                TextButton(onClick = {
+                                    val saved = runCatching { settings.edit().putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false).commit() }.getOrDefault(false)
+                                    if (saved) {
+                                        notificationConsentAccepted = false
+                                        JarvisNotificationListener.digest(context)
+                                    }
+                                }) { Text("Withdraw notification-access consent") }
                             }
                         }
                     }
@@ -1923,10 +1953,34 @@ private fun JarvisApp(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } },
+                                onClick = { showNotificationDisclosure = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
-                            ) { Text("Enable notification access") }
+                            ) { Text(if (notificationConsentAccepted) "Review notification-access consent" else "Review & enable notification access") }
+                            if (showNotificationDisclosure) {
+                                AlertDialog(
+                                    onDismissRequest = { showNotificationDisclosure = false },
+                                    title = { Text("Before enabling JARVIS notification access") },
+                                    text = {
+                                        Text("When enabled and after you consent, JARVIS reads notification app names, titles and preview text delivered by Android. It keeps up to 30 recent notifications in process memory only; this service does not persist notification text to disk. JARVIS includes the digest in a conversation only when you directly ask it to check or read notifications. If Online AI mode is enabled, that conversation content may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access at any time in Android Settings.")
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            val saved = runCatching { settings.edit().putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, true).commit() }.getOrDefault(false)
+                                            if (saved) {
+                                                notificationConsentAccepted = true
+                                                showNotificationDisclosure = false
+                                                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.onFailure { error ->
+                                                    gatewayTestStatus = "Could not open Android notification settings: " + (error.message ?: "unknown error")
+                                                }
+                                            } else {
+                                                gatewayTestStatus = "Notification-access consent could not be saved. Notification reading remains blocked."
+                                            }
+                                        }) { Text("Continue to Android settings") }
+                                    },
+                                    dismissButton = { TextButton(onClick = { showNotificationDisclosure = false }) { Text("Cancel") } }
+                                )
+                            }
                             Text(
                                 "After enabling, return to JARVIS and try: “read screen”, “check notifications”, “scroll down”, “go back”, or “tap Search”. Taps always require a separate approval.",
                                 color = Color(0xFFA6A6A6),
