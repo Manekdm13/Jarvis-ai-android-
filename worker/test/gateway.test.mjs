@@ -486,6 +486,57 @@ test("OpenAI Responses API is an explicit opt-in provider and keeps its key serv
   }
 });
 
+test("OpenAI is the independent council chair for complex tasks when explicitly enabled", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    const body = JSON.parse(String(init?.body || "{}"));
+    calls.push({ target, body });
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return response({
+        model: "gemini-test",
+        status: "completed",
+        steps: [{ type: "model_output", content: [{ text: "Gemini independent assessment." }] }],
+      });
+    }
+    if (target.includes("api.groq.com")) {
+      return response({
+        model: "groq-test",
+        choices: [{ message: { content: "Groq independent assessment." } }],
+      });
+    }
+    return response({
+      id: "resp_openai_council_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: "OpenAI council synthesis with disagreements and risks.",
+    });
+  };
+  try {
+    const message = "Please compare these three architectural approaches, identify trade-offs, risks, and recommend a robust implementation plan for JARVIS across the Android application and cloud gateway.";
+    const res = await gatewayFetch(request({ message }), env({
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.strategy, "llm-council");
+    assert.equal(data.provider, "openai");
+    assert.match(data.reply, /OpenAI council synthesis/);
+    assert.equal(calls.length, 3);
+    const openaiCall = calls.find(call => call.target === "https://api.openai.com/v1/responses");
+    assert.ok(openaiCall);
+    assert.equal(openaiCall.body.store, false);
+    assert.equal(JSON.stringify(data).includes("test-openai-secret"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("OpenAI patch mode requests strict structured output", async () => {
   const original = globalThis.fetch;
   let capturedBody;
