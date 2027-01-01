@@ -491,11 +491,42 @@ class JarvisLaunchTest {
 
     @Test
     fun accessibilityDisclosureIsVisibleOnNormalChatUsageWithoutSettingsNavigation() {
+        composeRule.onNodeWithText("Chat").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("SCREEN ACCESS & PRIVACY").assertIsDisplayed()
         composeRule.onNodeWithText("Review & consent to optional screen access").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
         composeRule.onNodeWithText("Screen text may be included in this conversation", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
+    }
+
+    @Test
+    fun notificationDisclosureIsVisibleOnNormalChatUsageAndRequiresConsent() {
+        composeRule.onNodeWithText("Chat").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NOTIFICATION ACCESS & PRIVACY").assertIsDisplayed()
+        composeRule.onNodeWithText("Review & consent to optional notification access").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS notification access").assertIsDisplayed()
+        composeRule.onNodeWithText("up to 30 recent notifications in process memory only", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+    }
+
+
+    @Test
+    fun notificationReadingFailsClosedWhenConsentPreferenceIsCorrupted() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(preferences.edit().putString(key, "invalid-consent-state").commit())
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            preferences.edit().remove(key).commit()
+        }
     }
 
 }
