@@ -436,8 +436,10 @@ class JarvisLaunchTest {
     @Test
     fun accessibilityDisclosureIsVisibleOnNormalChatUsageWithoutSettingsNavigation() {
         composeRule.onNodeWithText("SCREEN ACCESS & PRIVACY").assertIsDisplayed()
-        composeRule.onNodeWithText("Review & consent to optional screen access").assertIsDisplayed()
+        composeRule.onNodeWithText("Review & consent to optional screen access").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
         composeRule.onNodeWithText("Screen text may be included in this conversation", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
     }
 
 }
