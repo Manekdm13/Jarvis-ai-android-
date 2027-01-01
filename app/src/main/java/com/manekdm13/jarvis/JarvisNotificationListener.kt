@@ -11,21 +11,21 @@ import java.util.Locale
 class JarvisNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val item = sbn ?: return
-        val extras = item.notification.extras
-        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
-        val text = (
-            extras.getCharSequence("android.bigText")?.toString()?.trim()
-                ?.takeIf { it.isNotBlank() }
-                ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
-            ).take(2_000)
-        if (title.isBlank() && text.isBlank()) return
         synchronized(lock) {
-            // Recheck under the same lock used by digest/withdrawal so a notification
-            // racing with consent withdrawal cannot repopulate the in-memory buffer.
+            // Check consent before reading notification text, and keep extraction +
+            // insertion serialized with withdrawal so no content crosses the gate.
             if (!hasDisclosureConsentLocked(this)) {
                 recent.clear()
                 return@synchronized
             }
+            val extras = item.notification.extras
+            val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
+            val text = (
+                extras.getCharSequence("android.bigText")?.toString()?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+                ).take(2_000)
+            if (title.isBlank() && text.isBlank()) return@synchronized
             recent.removeAll { it.key == item.key }
             recent.add(0, Notice(item.key, item.packageName, title, text, item.postTime))
             while (recent.size > 30) recent.removeAt(recent.lastIndex)
