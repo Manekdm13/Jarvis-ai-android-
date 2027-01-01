@@ -2509,6 +2509,18 @@ internal fun resolvePhoneAction(
     fun approval(title: String, explanation: String, intent: Intent) =
         PendingPhoneAction(title, explanation, rawCommand, intent) to ""
 
+    fun installedApps(): List<JarvisLaunchableApp> {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return context.packageManager.queryIntentActivities(launcherIntent, 0)
+            .mapNotNull { info ->
+                val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
+                val label = runCatching { info.loadLabel(context.packageManager).toString() }
+                    .getOrDefault(appPackage)
+                JarvisLaunchableApp(appPackage, label)
+            }
+            .distinctBy { it.packageName }
+    }
+
     if (command == "time" || command.contains("what time")) {
         return null to "It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}."
     }
@@ -2565,6 +2577,48 @@ internal fun resolvePhoneAction(
     if (command.startsWith("set alarm") || command.startsWith("alarm")) {
         return approval("Open alarms", "Review and confirm the alarm in the Android alarm screen.", Intent(AlarmClock.ACTION_SHOW_ALARMS))
     }
+    if (command == "list apps" || command.startsWith("search apps ") || command.startsWith("find app ")) {
+        val query = when {
+            command.startsWith("search apps ") -> rawCommand.drop("search apps ".length).trim()
+            command.startsWith("find app ") -> rawCommand.drop("find app ".length).trim()
+            else -> ""
+        }
+        if (query.length > 64) return null to "App search text is too long."
+        val matches = if (query.isBlank()) {
+            installedApps().sortedBy { it.label.lowercase(Locale.ROOT) }
+        } else {
+            JarvisInstalledAppMatcher.partialMatches(query, installedApps())
+        }
+        val labelCounts = matches.groupingBy {
+            JarvisInstalledAppMatcher.normalize(it.label)
+        }.eachCount()
+        val visible = matches.take(40).map { app ->
+            if ((labelCounts[JarvisInstalledAppMatcher.normalize(app.label)] ?: 0) > 1) {
+                "${app.label} (${app.packageName})"
+            } else {
+                app.label
+            }
+        }.distinct()
+        return null to when {
+            visible.isEmpty() -> "I couldn't find any installed app matching '$query'."
+            query.isBlank() -> "Launchable apps on this device: " + visible.joinToString(", ")
+            else -> "Installed apps matching '$query': " + visible.joinToString(", ")
+        }
+    }
+    if (command.startsWith("install app ") || command.startsWith("get app ")) {
+        val query = command.removePrefix("install app ").removePrefix("get app ").trim()
+        if (query.isBlank()) return null to "Tell me which app you want to find on Google Play."
+        if (query.length > 80) return null to "App search text is too long."
+        val storeSearch = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/search?q=" + Uri.encode(query) + "&c=apps")
+        )
+        return approval(
+            "Find $query on Google Play",
+            "JARVIS will open the official Google Play search. Verify the app publisher and permissions, then confirm installation in Android. JARVIS will not sideload or install an app silently.",
+            storeSearch
+        )
+    }
     if (command.startsWith("search ") || command.startsWith("google ")) {
         val query = rawCommand.substringAfter(' ').trim()
         return approval(
@@ -2581,18 +2635,32 @@ internal fun resolvePhoneAction(
             Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
         )
     }
-    if (command.startsWith("open ")) {
-        val requested = command.removePrefix("open ").trim()
-        val packageName = launchers[requested]
-        if (packageName != null) {
-            val appIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return null to "I couldn't find $requested installed on this device."
-            return approval(
-                "Open $requested",
-                "Launch $requested. No other app data will be accessed.",
-                appIntent
-            )
+    if (command.startsWith("open ") || command.startsWith("launch ")) {
+        val requested = command.removePrefix("open ").removePrefix("launch ")
+            .removePrefix("app ").removeSuffix(" app").removePrefix("the ").trim()
+        if (requested.isBlank()) return null to "Tell me which installed app you want to open."
+        val launchableApps = installedApps()
+        val knownPackage = launchers[requested]
+        val knownIntent = knownPackage?.let(context.packageManager::getLaunchIntentForPackage)
+        val packageName = if (knownIntent != null) {
+            requireNotNull(knownPackage)
+        } else {
+            val matches = JarvisInstalledAppMatcher.exactMatches(requested, launchableApps)
+            if (matches.size > 1) {
+                val choices = matches.map { "${it.label} (${it.packageName})" }.joinToString(", ")
+                return null to "I found more than one app matching '$requested' ($choices). Tell me the exact app name so I don't open the wrong one."
+            }
+            matches.singleOrNull()?.packageName
+                ?: return null to "I couldn't find an installed app named '$requested'. Try its exact name from your app drawer."
         }
+        val appIntent = knownIntent ?: context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return null to "Android could not launch '$requested' on this device."
+        val appLabel = launchableApps.firstOrNull { it.packageName == packageName }?.label ?: requested
+        return approval(
+            "Open $appLabel",
+            "JARVIS will launch $appLabel. It will not read or change the app's data.",
+            appIntent
+        )
     }
     return null
 }
