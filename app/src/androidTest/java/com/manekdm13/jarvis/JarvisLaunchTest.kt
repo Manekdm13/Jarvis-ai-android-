@@ -491,6 +491,8 @@ class JarvisLaunchTest {
 
     @Test
     fun accessibilityDisclosureIsVisibleOnNormalChatUsageWithoutSettingsNavigation() {
+        composeRule.onNodeWithText("Chat").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("SCREEN ACCESS & PRIVACY").assertIsDisplayed()
         composeRule.onNodeWithText("Review & consent to optional screen access").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
@@ -500,6 +502,8 @@ class JarvisLaunchTest {
 
     @Test
     fun notificationDisclosureIsVisibleOnNormalChatUsageAndRequiresConsent() {
+        composeRule.onNodeWithText("Chat").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("NOTIFICATION ACCESS & PRIVACY").assertIsDisplayed()
         composeRule.onNodeWithText("Review & consent to optional notification access").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Before enabling JARVIS notification access").assertIsDisplayed()
