@@ -152,7 +152,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'app/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.lockfile', 'app/gradle.lockfile') }}
+          restore-keys: |
+            jarvis-gradle-modules-v1-${{ runner.os }}-
       - name: Verify pinned Gradle wrapper distribution and checksum
         run: ./gradlew --version --no-daemon
       - name: Build debug APK with actionable diagnostics
@@ -244,7 +246,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'app/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.lockfile', 'app/gradle.lockfile') }}
 
   emulator-smoke-test:
     needs: [build]
@@ -275,7 +277,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'app/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.lockfile', 'app/gradle.lockfile') }}
+          restore-keys: |
+            jarvis-gradle-modules-v1-${{ runner.os }}-
       - name: Enable and verify KVM
         run: |
           sudo mkdir -p /etc/udev/rules.d
