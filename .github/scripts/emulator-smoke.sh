@@ -28,9 +28,9 @@ run_connected_android_tests_with_repository_retry() {
   local log="artifacts/emulator/connected-android-tests.log"
   local status=0
   mkdir -p "$(dirname "$log")"
-  for attempt in 1 2 3; do
+  for attempt in 1 2; do
     local attempt_log="artifacts/emulator/connected-android-tests-attempt-${attempt}.log"
-    echo "Connected Android instrumentation attempt $attempt/3" | tee -a "$log"
+    echo "Connected Android instrumentation attempt $attempt/2" | tee -a "$log"
     set +e
     gradle connectedDebugAndroidTest --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
     status=${PIPESTATUS[0]}
@@ -46,12 +46,12 @@ run_connected_android_tests_with_repository_retry() {
     if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' "$attempt_log"; then
       return "$status"
     fi
-    if [ "$attempt" -eq 3 ]; then
-      echo "Dependency repository remained rate-limited after three attempts." >&2
+    if [ "$attempt" -eq 2 ]; then
+      echo "Dependency repository remained rate-limited after two attempts." >&2
       return "$status"
     fi
-    local wait_seconds=$((20 * attempt))
-    echo "Dependency repository returned HTTP 429; retrying after ${wait_seconds}s." | tee -a "$log"
+    local wait_seconds=120
+    echo "Dependency repository returned HTTP 429; retrying once after ${wait_seconds}s to reduce repeated upstream requests." | tee -a "$log"
     sleep "$wait_seconds"
   done
   return "$status"

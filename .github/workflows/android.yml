@@ -147,6 +147,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+      - name: Restore shared Gradle dependency cache
+        id: gradle-dependency-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
       - name: Verify pinned Gradle wrapper distribution and checksum
         run: ./gradlew --version --no-daemon
       - name: Build debug APK with actionable diagnostics
@@ -154,9 +160,9 @@ jobs:
         run: |
           set -uo pipefail
           build_status=1
-          for attempt in 1 2 3; do
-            echo "Android build attempt $attempt/3"
-            ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+          for attempt in 1 2; do
+            echo "Android build attempt $attempt/2"
+            ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
             build_status=${PIPESTATUS[0]}
             if [ "$build_status" -eq 0 ]; then
               break
@@ -166,11 +172,11 @@ jobs:
             # Only retry a confirmed HTTP 429 from an upstream repository.
             # Missing artifacts and generic dependency-resolution failures are
             # deterministic until the repository or dependency declaration changes.
-            if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' app-build-clean.log || [ "$attempt" -eq 3 ]; then
+            if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' app-build-clean.log || [ "$attempt" -eq 2 ]; then
               break
             fi
-            wait_seconds=$((20 * attempt))
-            echo "Dependency repository returned HTTP 429; retrying after ${wait_seconds} seconds."
+            wait_seconds=120
+            echo "Dependency repository returned HTTP 429; retrying once after ${wait_seconds} seconds to reduce repeated upstream requests."
             sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
@@ -233,8 +239,15 @@ jobs:
           grep -Fq '21 Sections' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'android:label="JARVIS 3.0"' app/src/main/AndroidManifest.xml
           echo "Verified package, version 0.3.3 (code $CODE), 21-section UI, and copy-reply UI."
+      - name: Save shared Gradle dependency cache
+        if: success() && steps.gradle-dependency-cache.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
 
   emulator-smoke-test:
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -257,6 +270,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+      - name: Restore shared Gradle dependency cache
+        id: gradle-dependency-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: jarvis-gradle-modules-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile') }}
       - name: Enable and verify KVM
         run: |
           sudo mkdir -p /etc/udev/rules.d
