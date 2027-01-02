@@ -603,6 +603,14 @@ class JarvisLaunchTest {
                         override fun edit(): SharedPreferences.Editor {
                             val delegate = backing.edit()
                             return object : SharedPreferences.Editor by delegate {
+                                // Preserve the wrapper through the fluent putBoolean() call.
+                                // Otherwise Kotlin delegation returns the backing editor and
+                                // bypasses this fake commit() failure.
+                                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+                                    delegate.putBoolean(key, value)
+                                    return this
+                                }
+
                                 override fun commit(): Boolean = false
                             }
                         }
