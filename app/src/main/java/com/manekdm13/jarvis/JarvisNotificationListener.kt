@@ -63,6 +63,11 @@ class JarvisNotificationListener : NotificationListenerService() {
          * Android exposes the supported query from API 27; API 26 falls back to the secure
          * enabled-listener component list because the app still supports API 26.
          */
+        /** Effective owner consent, including a fail-closed in-process withdrawal override. */
+        fun hasDisclosureConsent(context: Context): Boolean = synchronized(lock) {
+            hasDisclosureConsentLocked(context)
+        }
+
         fun isNotificationAccessEnabled(context: Context): Boolean = runCatching {
             val component = ComponentName(context, JarvisNotificationListener::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {

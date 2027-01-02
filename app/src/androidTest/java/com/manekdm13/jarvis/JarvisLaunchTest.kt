@@ -614,6 +614,7 @@ class JarvisLaunchTest {
             // The simulated storage failure leaves the stale preference true; runtime denial
             // must nevertheless prevent the service from using that value.
             assertTrue(preferences.getBoolean(key, false))
+            assertFalse(JarvisNotificationListener.hasDisclosureConsent(context))
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
                     "Review and accept the notification-access disclosure"

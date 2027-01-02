@@ -664,15 +664,15 @@ private fun JarvisApp(
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var accessibilityConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisAccessibilityService.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
     var showNotificationDisclosure by remember { mutableStateOf(false) }
-    var notificationConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
+    var notificationConsentAccepted by remember(context) {
+        mutableStateOf(JarvisNotificationListener.hasDisclosureConsent(context))
+    }
     var notificationSystemAccessEnabled by remember(context) {
         mutableStateOf(JarvisNotificationListener.isNotificationAccessEnabled(context))
     }
     DisposableEffect(lifecycleOwner, settings, context) {
         val refreshNotificationAccessState = {
-            notificationConsentAccepted = runCatching {
-                settings.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false)
-            }.getOrDefault(false)
+            notificationConsentAccepted = JarvisNotificationListener.hasDisclosureConsent(context)
             notificationSystemAccessEnabled = JarvisNotificationListener.isNotificationAccessEnabled(context)
         }
         refreshNotificationAccessState()
