@@ -59,7 +59,7 @@ class JarvisNotificationListener : NotificationListenerService() {
         // A failed withdrawal must still close the collector for this process lifetime.
         // A later successful explicit consent decision is the only operation that resets it.
         private var processConsentDenied = false
-        private const val WITHDRAWAL_MARKER_FILE = "jarvis_notification_consent_withdrawn_v1"
+        internal const val WITHDRAWAL_MARKER_FILE = "jarvis_notification_consent_withdrawn_v1"
         private const val WITHDRAWAL_MARKER_CONTENT = "notification-consent-withdrawn-v1"
         internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
 
