@@ -14,6 +14,9 @@ class JarvisInstalledAppLauncherTest {
     fun openingAnInstalledAppProducesAnApprovalIntentInsteadOfLaunchingImmediately() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        // These labels are handled by dedicated system-action routes before generic app
+        // matching. Exclude them so this test always exercises the explicit app-launch path.
+        val reservedSystemActions = setOf("settings", "wifi", "bluetooth", "camera", "dialer")
         val launchable = context.packageManager.queryIntentActivities(launcherIntent, 0)
             .mapNotNull { info ->
                 val packageName = info.activityInfo?.packageName ?: return@mapNotNull null
@@ -21,6 +24,10 @@ class JarvisInstalledAppLauncherTest {
                     .getOrDefault(packageName)
                 packageName to label
             }
+            .filterNot { (_, label) ->
+                JarvisInstalledAppMatcher.normalize(label) in reservedSystemActions
+            }
+            .sortedBy { JarvisInstalledAppMatcher.normalize(it.second) }
             .groupBy { JarvisInstalledAppMatcher.normalize(it.second) }
             .values
             .firstOrNull { it.size == 1 }
