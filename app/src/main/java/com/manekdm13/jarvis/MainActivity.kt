@@ -332,6 +332,7 @@ class MainActivity : ComponentActivity() {
             JarvisApp(
                 lifecycleOwner = this@MainActivity,
                 onSpeak = { speak(it) },
+                onSpeakLocalOnly = { speak(it, localOnly = true) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
@@ -362,12 +363,13 @@ class MainActivity : ComponentActivity() {
             engine.voice?.locale?.language == preferredLanguage
     }
 
-    private fun speak(message: String) {
+    private fun speak(message: String, localOnly: Boolean = false) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
-        if (offlineOnly && !selectOfflineTtsVoice(text)) {
+        val forceLocalSpeech = localOnly || offlineOnly
+        if (forceLocalSpeech && !selectOfflineTtsVoice(text)) {
             Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
         }
@@ -390,7 +392,7 @@ class MainActivity : ComponentActivity() {
             // Recheck immediately before opening a network request. The registry
             // checks again at connection creation to close the remaining race.
             val cloudAudio = if (
-                gateway == null || offlineOnly ||
+                gateway == null || forceLocalSpeech ||
                 !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
             ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(
@@ -469,7 +471,7 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
-                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                val offlineNow = forceLocalSpeech || !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                 if (offlineNow && !selectOfflineTtsVoice(text)) {
                     localTtsPlaybackActive = false
                     Toast.makeText(
@@ -583,6 +585,7 @@ class MainActivity : ComponentActivity() {
 private fun JarvisApp(
     lifecycleOwner: LifecycleOwner,
     onSpeak: (String) -> Unit,
+    onSpeakLocalOnly: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
@@ -768,7 +771,7 @@ private fun JarvisApp(
         val updated = (withQuestion + assistantLine).takeLast(100)
         conversationPersistencePolicy.markTransient(listOf(userLine, assistantLine))
         messages = updated
-        onSpeak(reply)
+        onSpeakLocalOnly(reply)
     }
 
     SideEffect {
@@ -1178,7 +1181,7 @@ private fun JarvisApp(
                             append("\n\n")
                         }
                         append("RECENT CONVERSATION:\n")
-                        append(messages.takeLast(20).joinToString("\n"))
+                        append(conversationPersistencePolicy.persistable(messages).takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
                         try {
@@ -1358,7 +1361,7 @@ private fun JarvisApp(
         val updated = (messages + "YOU: $spoken").takeLast(100)
         // Persist the utterance before acknowledging its durable inbox event.
         // If storage fails, throw so the inbox retains the event for a later retry.
-        if (!memory.save(updated)) {
+        if (!persistConversation(updated)) {
             memoryError = memory.loadError
             throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
         }
