@@ -1481,8 +1481,8 @@ private fun JarvisApp(
                     Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF202020)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("NOTIFICATION ACCESS & PRIVACY", color = Color(0xFFE2E2E2), style = MaterialTheme.typography.labelMedium)
-                            Text("Optional notification access reads app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and includes them in chat only when you directly ask it to check notifications.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
-                            Text("If Online AI mode is enabled, the requested digest may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Optional notification access reads notification app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and displays a digest only when you directly ask. Notification turns are excluded from saved chat history and AI prompt context.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Notification digests are never sent to the JARVIS AI gateway or cloud speech; spoken digests use an on-device voice only. You can withdraw consent here or disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
                             Text(
                                 when {
                                     !notificationConsentAccepted -> "Status: JARVIS notification disclosure is not accepted; reading is blocked."
@@ -2302,7 +2302,7 @@ private fun JarvisApp(
             onDismissRequest = { showNotificationDisclosure = false },
             title = { Text("Before enabling JARVIS notification access") },
             text = {
-                Text("When enabled and after you consent, JARVIS reads notification app names, titles and preview text delivered by Android. It keeps up to 30 recent notifications in process memory only; this service does not persist notification text to disk. JARVIS includes the digest in a conversation only when you directly ask it to check or read notifications. If Online AI mode is enabled, that conversation content may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access at any time in Android Settings.")
+                Text("When enabled and after you consent, JARVIS reads notification app names, titles and preview text delivered by Android. It keeps up to 30 recent notifications in process memory only and displays a digest only when you directly ask it to check or read notifications. Notification turns are excluded from saved conversation history and AI prompt context. Spoken digests use an on-device speech voice only; notification text is never sent to the JARVIS AI gateway or cloud speech. You can withdraw consent in JARVIS or disable notification access at any time in Android Settings.")
             },
             confirmButton = {
                 TextButton(onClick = {
