@@ -367,8 +367,9 @@ class MainActivity : ComponentActivity() {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
-        val forceLocalSpeech = localOnly || offlineOnly
+        val onlineAiAllowed = AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+        val mayUseCloudSpeech = SpeechPrivacyPolicy.mayUseCloudSpeech(localOnly, onlineAiAllowed)
+        val forceLocalSpeech = !mayUseCloudSpeech
         if (forceLocalSpeech && !selectOfflineTtsVoice(text)) {
             Toast.makeText(this, if (localOnly) "Notification speech was kept local, but no on-device English or Urdu voice is installed." else "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
@@ -392,7 +393,7 @@ class MainActivity : ComponentActivity() {
             // Recheck immediately before opening a network request. The registry
             // checks again at connection creation to close the remaining race.
             val cloudAudio = if (
-                gateway == null || forceLocalSpeech ||
+                gateway == null || !mayUseCloudSpeech ||
                 !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
             ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(
