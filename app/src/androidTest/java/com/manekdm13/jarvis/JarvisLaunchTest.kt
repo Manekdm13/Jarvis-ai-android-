@@ -611,6 +611,19 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun notificationListenerServiceIsSystemBindableButNotExportedToOtherApps() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val component = ComponentName(context, JarvisNotificationListener::class.java)
+        val service = context.packageManager.getServiceInfo(component, 0)
+
+        assertFalse("Notification listener must not be exported to arbitrary apps", service.exported)
+        assertEquals(
+            "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+            service.permission
+        )
+    }
+
+    @Test
     fun notificationListenerComponentMatchingRequiresExactFlattenedName() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val listener = ComponentName(context, JarvisNotificationListener::class.java)
