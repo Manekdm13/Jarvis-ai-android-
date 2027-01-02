@@ -7,6 +7,9 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,6 +59,8 @@ class JarvisNotificationListener : NotificationListenerService() {
         // A failed withdrawal must still close the collector for this process lifetime.
         // A later successful explicit consent decision is the only operation that resets it.
         private var processConsentDenied = false
+        private const val WITHDRAWAL_MARKER_FILE = "jarvis_notification_consent_withdrawn_v1"
+        private const val WITHDRAWAL_MARKER_CONTENT = "notification-consent-withdrawn-v1"
         internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
 
         /**
@@ -87,29 +92,78 @@ class JarvisNotificationListener : NotificationListenerService() {
             }
 
         fun setDisclosureConsent(context: Context, accepted: Boolean): Boolean = synchronized(lock) {
-            val saved = runCatching {
+            recent.clear()
+            if (!accepted) {
+                // Close the in-process gate before touching storage. Persist a separate,
+                // app-private withdrawal tombstone first so a failed SharedPreferences
+                // commit cannot resurrect stale consent after process death.
+                processConsentDenied = true
+                val markerSaved = writeWithdrawalMarker(context)
+                val preferenceSaved = runCatching {
+                    context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(CONSENT_PREFERENCE_KEY, false)
+                        .commit()
+                }.getOrDefault(false)
+                val durableDenial = markerSaved || preferenceSaved
+                processConsentDenied = !durableDenial
+                return@synchronized durableDenial
+            }
+
+            // Re-consent is effective only after the accepted preference is committed
+            // and the withdrawal tombstone has been removed. A crash before both steps
+            // complete remains fail-closed.
+            val preferenceSaved = runCatching {
                 context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
                     .edit()
-                    .putBoolean(CONSENT_PREFERENCE_KEY, accepted)
+                    .putBoolean(CONSENT_PREFERENCE_KEY, true)
                     .commit()
             }.getOrDefault(false)
-            if (saved) {
-                processConsentDenied = !accepted
-            } else if (!accepted) {
-                // Preferences may still say "accepted"; never trust that stale value after
-                // an unsuccessful withdrawal during this process lifetime.
+            if (!preferenceSaved) {
                 processConsentDenied = true
+                return@synchronized false
             }
-            recent.clear()
-            saved
+            val markerCleared = clearWithdrawalMarker(context)
+            processConsentDenied = !markerCleared
+            markerCleared
         }
 
+        private fun withdrawalMarker(context: Context): File =
+            File(context.noBackupFilesDir, WITHDRAWAL_MARKER_FILE)
+
+        private fun writeWithdrawalMarker(context: Context): Boolean = runCatching {
+            val marker = AtomicFile(withdrawalMarker(context))
+            var output: FileOutputStream? = null
+            try {
+                output = marker.startWrite()
+                output.write(WITHDRAWAL_MARKER_CONTENT.toByteArray(Charsets.UTF_8))
+                marker.finishWrite(output)
+                output = null
+                withdrawalMarker(context).isFile && withdrawalMarker(context).length() > 0L
+            } catch (error: Exception) {
+                output?.let(marker::failWrite)
+                false
+            }
+        }.getOrDefault(false)
+
+        private fun clearWithdrawalMarker(context: Context): Boolean = runCatching {
+            val markerFile = withdrawalMarker(context)
+            AtomicFile(markerFile).delete()
+            !markerFile.exists()
+        }.getOrDefault(false)
+
         private fun hasDisclosureConsentLocked(context: Context): Boolean {
-            if (processConsentDenied) return false
+            if (processConsentDenied || withdrawalMarker(context).exists()) return false
             return runCatching {
                 context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
                     .getBoolean(CONSENT_PREFERENCE_KEY, false)
             }.getOrDefault(false)
+        }
+
+        /** Test-only lifecycle hook to model a fresh process reading persisted consent state. */
+        internal fun resetInMemoryWithdrawalForTests() = synchronized(lock) {
+            processConsentDenied = false
+            recent.clear()
         }
 
         fun digest(context: Context): String = synchronized(lock) {
