@@ -511,7 +511,8 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("up to 30 recent notifications in process memory only", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Review & consent to optional notification access").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Before enabling JARVIS notification access").assertIsDisplayed()
-        composeRule.onNodeWithText("this service does not persist notification text to disk", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("excluded from saved conversation history and AI prompt context", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("never sent to the JARVIS AI gateway or cloud speech", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
     }
 
