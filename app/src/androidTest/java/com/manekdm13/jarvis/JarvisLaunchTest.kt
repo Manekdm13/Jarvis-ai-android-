@@ -1,7 +1,10 @@
 package com.manekdm13.jarvis
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -514,11 +517,65 @@ class JarvisLaunchTest {
 
 
     @Test
+    fun withdrawingNotificationConsentAtomicallyClearsAndBlocksDigest() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(key, false))
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, false))
+            assertFalse(preferences.getBoolean(key, true))
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun notificationListenerComponentMatchingRequiresExactFlattenedName() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val listener = ComponentName(context, JarvisNotificationListener::class.java)
+        val other = ComponentName("com.example.other", "com.example.other.Listener")
+        val impostor = ComponentName(listener.packageName, listener.className + "Suffix")
+        val enabled = "${other.flattenToString()}:${listener.flattenToString()}"
+
+        assertTrue(JarvisNotificationListener.isListenerComponentEnabled(enabled, listener))
+        assertFalse(JarvisNotificationListener.isListenerComponentEnabled(impostor.flattenToString(), listener))
+        assertFalse(JarvisNotificationListener.isListenerComponentEnabled(null, listener))
+    }
+
+    @Test
+    fun notificationDigestRequiresAndroidListenerPermissionInAdditionToDisclosureConsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse(
+                "Fresh emulator must not silently pre-grant notification-listener access",
+                JarvisNotificationListener.isNotificationAccessEnabled(context)
+            )
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Enable JARVIS notification access in Android Settings"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
     fun notificationReadingFailsClosedWhenConsentPreferenceIsCorrupted() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
         try {
+            // Reset the in-process withdrawal override so this test exercises a corrupted stored value.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
             assertTrue(preferences.edit().putString(key, "invalid-consent-state").commit())
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
@@ -526,7 +583,53 @@ class JarvisLaunchTest {
                 )
             )
         } finally {
-            preferences.edit().remove(key).commit()
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun failedConsentWithdrawalFailsClosedEvenWhenStoredConsentRemainsTrue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(key, false))
+
+            val failingContext = object : ContextWrapper(context) {
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    val backing = context.getSharedPreferences(name, mode)
+                    return object : SharedPreferences by backing {
+                        override fun edit(): SharedPreferences.Editor {
+                            val delegate = backing.edit()
+                            return object : SharedPreferences.Editor by delegate {
+                                // Preserve the wrapper through the fluent putBoolean() call.
+                                // Otherwise Kotlin delegation returns the backing editor and
+                                // bypasses this fake commit() failure.
+                                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+                                    delegate.putBoolean(key, value)
+                                    return this
+                                }
+
+                                override fun commit(): Boolean = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            assertFalse(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            // The simulated storage failure leaves the stale preference true; runtime denial
+            // must nevertheless prevent the service from using that value.
+            assertTrue(preferences.getBoolean(key, false))
+            assertFalse(JarvisNotificationListener.hasDisclosureConsent(context))
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
         }
     }
 
