@@ -21,4 +21,20 @@ class OfflineTtsVoicePolicyTest {
         assertFalse(OfflineTtsVoicePolicy.isAllowed(false, "fr"))
         assertFalse(OfflineTtsVoicePolicy.isAllowed(false, null))
     }
+    @Test
+    fun notificationContentNeverUsesCloudSpeechEvenWhenOnlineAiIsEnabled() {
+        assertFalse(SpeechPrivacyPolicy.mayUseCloudSpeech(isNotificationContent = true, onlineAiAllowed = true))
+    }
+
+    @Test
+    fun ordinarySpeechMayUseCloudOnlyWhenOnlineAiIsAllowed() {
+        assertTrue(SpeechPrivacyPolicy.mayUseCloudSpeech(isNotificationContent = false, onlineAiAllowed = true))
+        assertFalse(SpeechPrivacyPolicy.mayUseCloudSpeech(isNotificationContent = false, onlineAiAllowed = false))
+    }
+
+    @Test
+    fun offlineModeAndNotificationPrivacyBothFailClosed() {
+        assertFalse(SpeechPrivacyPolicy.mayUseCloudSpeech(isNotificationContent = true, onlineAiAllowed = false))
+    }
+
 }
