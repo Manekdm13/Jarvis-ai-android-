@@ -588,13 +588,18 @@ class JarvisLaunchTest {
     }
 
     @Test
-    fun failedConsentWithdrawalFailsClosedEvenWhenStoredConsentRemainsTrue() {
+    fun failedPreferenceWithdrawalSurvivesProcessRestartWithDurableMarker() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        val marker = java.io.File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
         try {
             assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
             assertTrue(preferences.getBoolean(key, false))
+            assertFalse("A fresh consent grant must remove any previous withdrawal marker", marker.exists())
 
             val failingContext = object : ContextWrapper(context) {
                 override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
@@ -618,16 +623,28 @@ class JarvisLaunchTest {
                 }
             }
 
-            assertFalse(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
-            // The simulated storage failure leaves the stale preference true; runtime denial
-            // must nevertheless prevent the service from using that value.
-            assertTrue(preferences.getBoolean(key, false))
+            // SharedPreferences refuses the write, but the independent AtomicFile tombstone
+            // succeeds. The API reports durable withdrawal rather than the failed preference write.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            assertTrue("Withdrawal marker must survive after the failed preference commit", marker.isFile)
+            assertTrue("The simulated failure leaves stale accepted preference behind", preferences.getBoolean(key, false))
             assertFalse(JarvisNotificationListener.hasDisclosureConsent(context))
+
+            // Simulate a fresh process: discard the volatile denial override and force the
+            // decision to be reconstructed from durable app-private state.
+            JarvisNotificationListener.resetInMemoryWithdrawalForTests()
+            assertFalse("Stale accepted preference must not resurrect consent after process death",
+                JarvisNotificationListener.hasDisclosureConsent(context))
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
                     "Review and accept the notification-access disclosure"
                 )
             )
+
+            // A new explicit owner consent is the only path that clears the tombstone.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse("Successful re-consent must remove the durable withdrawal marker", marker.exists())
+            assertTrue(JarvisNotificationListener.hasDisclosureConsent(context))
         } finally {
             JarvisNotificationListener.setDisclosureConsent(context, false)
         }
