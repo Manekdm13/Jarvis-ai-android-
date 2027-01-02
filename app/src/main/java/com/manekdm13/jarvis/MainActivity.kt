@@ -332,6 +332,7 @@ class MainActivity : ComponentActivity() {
             JarvisApp(
                 lifecycleOwner = this@MainActivity,
                 onSpeak = { speak(it) },
+                onSpeakLocalOnly = { speak(it, localOnly = true) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
@@ -362,13 +363,15 @@ class MainActivity : ComponentActivity() {
             engine.voice?.locale?.language == preferredLanguage
     }
 
-    private fun speak(message: String) {
+    private fun speak(message: String, localOnly: Boolean = false) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
-        if (offlineOnly && !selectOfflineTtsVoice(text)) {
-            Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
+        val onlineAiAllowed = AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+        val mayUseCloudSpeech = SpeechPrivacyPolicy.mayUseCloudSpeech(localOnly, onlineAiAllowed)
+        val forceLocalSpeech = !mayUseCloudSpeech
+        if (forceLocalSpeech && !selectOfflineTtsVoice(text)) {
+            Toast.makeText(this, if (localOnly) "Notification speech was kept local, but no on-device English or Urdu voice is installed." else "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
         }
         val playbackToken = playbackGenerationGate.begin()
@@ -390,7 +393,7 @@ class MainActivity : ComponentActivity() {
             // Recheck immediately before opening a network request. The registry
             // checks again at connection creation to close the remaining race.
             val cloudAudio = if (
-                gateway == null || offlineOnly ||
+                gateway == null || !mayUseCloudSpeech ||
                 !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
             ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(
@@ -469,7 +472,7 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
-                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                val offlineNow = forceLocalSpeech || !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                 if (offlineNow && !selectOfflineTtsVoice(text)) {
                     localTtsPlaybackActive = false
                     Toast.makeText(
@@ -583,6 +586,7 @@ class MainActivity : ComponentActivity() {
 private fun JarvisApp(
     lifecycleOwner: LifecycleOwner,
     onSpeak: (String) -> Unit,
+    onSpeakLocalOnly: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
@@ -738,6 +742,15 @@ private fun JarvisApp(
         })
     }
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
+    val conversationPersistencePolicy = remember { ConversationPersistencePolicy() }
+
+    fun persistConversation(updated: List<String>): Boolean {
+        val persistable = conversationPersistencePolicy.persistable(updated)
+        val saved = memory.save(persistable)
+        memoryError = memory.loadError
+        memoryEntries = persistable
+        return saved
+    }
 
     fun record(question: String, reply: String) {
         // Voice turns persist their user message before AI work starts. Avoid writing
@@ -746,10 +759,20 @@ private fun JarvisApp(
             else messages + "YOU: $question"
         val updated = (withQuestion + "JARVIS: $reply").takeLast(100)
         messages = updated
-        memory.save(updated)
-        memoryError = memory.loadError
-        memoryEntries = updated
+        persistConversation(updated)
         onSpeak(reply)
+    }
+
+    fun recordEphemeral(question: String, reply: String) {
+        // Notification content may be displayed and spoken for this live session,
+        // but must never enter encrypted conversation history or a later save.
+        val userLine = "YOU: $question"
+        val assistantLine = "JARVIS: $reply"
+        val withQuestion = if (messages.lastOrNull() == userLine) messages else messages + userLine
+        val updated = (withQuestion + assistantLine).takeLast(100)
+        conversationPersistencePolicy.markTransient(listOf(userLine, assistantLine))
+        messages = updated
+        onSpeakLocalOnly(reply)
     }
 
     SideEffect {
@@ -771,15 +794,13 @@ private fun JarvisApp(
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
         if (line !in messages) {
             val updated = (messages + line).takeLast(100)
-            if (!memory.save(updated)) {
+            if (!persistConversation(updated)) {
                 memoryError = memory.loadError
                 throw IllegalStateException(memory.loadError ?: "Could not save the task update.")
             }
             messages = updated
-            memoryError = memory.loadError
-            memoryEntries = updated
         }
-            if (voiceSessionActive) onSpeak(event.message)
+        if (voiceSessionActive) onSpeak(event.message)
         }
     }
 
@@ -1074,7 +1095,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("check notifications", "read notifications", "show notifications", "summarize notifications") -> {
-                record(question, JarvisNotificationListener.digest(context))
+                recordEphemeral(question, JarvisNotificationListener.digest(context))
                 return
             }
             normalizedCommand == "scroll down" -> {
@@ -1161,7 +1182,7 @@ private fun JarvisApp(
                             append("\n\n")
                         }
                         append("RECENT CONVERSATION:\n")
-                        append(messages.takeLast(20).joinToString("\n"))
+                        append(conversationPersistencePolicy.persistable(messages).takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
                         try {
@@ -1219,7 +1240,7 @@ private fun JarvisApp(
                         append("\n\n")
                     }
                     append("RECENT CONVERSATION:\n")
-                    append(messages.takeLast(20).joinToString("\n"))
+                    append(conversationPersistencePolicy.persistable(messages).takeLast(20).joinToString("\n"))
                 }
                 val localPrompt = buildString {
                     append(history.takeLast(8_000))
@@ -1341,13 +1362,11 @@ private fun JarvisApp(
         val updated = (messages + "YOU: $spoken").takeLast(100)
         // Persist the utterance before acknowledging its durable inbox event.
         // If storage fails, throw so the inbox retains the event for a later retry.
-        if (!memory.save(updated)) {
+        if (!persistConversation(updated)) {
             memoryError = memory.loadError
             throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
         }
         messages = updated
-        memoryError = memory.loadError
-        memoryEntries = updated
         input = spoken
         sendMessage()
     }
@@ -1463,8 +1482,8 @@ private fun JarvisApp(
                     Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF202020)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("NOTIFICATION ACCESS & PRIVACY", color = Color(0xFFE2E2E2), style = MaterialTheme.typography.labelMedium)
-                            Text("Optional notification access reads app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and includes them in chat only when you directly ask it to check notifications.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
-                            Text("If Online AI mode is enabled, the requested digest may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Optional notification access reads notification app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and displays a digest only when you directly ask. Notification turns are excluded from saved chat history and AI prompt context.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Notification digests are never sent to the JARVIS AI gateway or cloud speech; spoken digests use an on-device voice only. You can withdraw consent here or disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
                             Text(
                                 when {
                                     !notificationConsentAccepted -> "Status: JARVIS notification disclosure is not accepted; reading is blocked."
@@ -2284,7 +2303,7 @@ private fun JarvisApp(
             onDismissRequest = { showNotificationDisclosure = false },
             title = { Text("Before enabling JARVIS notification access") },
             text = {
-                Text("When enabled and after you consent, JARVIS reads notification app names, titles and preview text delivered by Android. It keeps up to 30 recent notifications in process memory only; this service does not persist notification text to disk. JARVIS includes the digest in a conversation only when you directly ask it to check or read notifications. If Online AI mode is enabled, that conversation content may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access at any time in Android Settings.")
+                Text("When enabled and after you consent, JARVIS reads notification app names, titles and preview text delivered by Android. It keeps up to 30 recent notifications in process memory only and displays a digest only when you directly ask it to check or read notifications. Notification turns are excluded from saved conversation history and AI prompt context. Spoken digests use an on-device speech voice only; notification text is never sent to the JARVIS AI gateway or cloud speech. You can withdraw consent in JARVIS or disable notification access at any time in Android Settings.")
             },
             confirmButton = {
                 TextButton(onClick = {

@@ -511,7 +511,8 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("up to 30 recent notifications in process memory only", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Review & consent to optional notification access").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Before enabling JARVIS notification access").assertIsDisplayed()
-        composeRule.onNodeWithText("this service does not persist notification text to disk", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("excluded from saved conversation history and AI prompt context", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("never sent to the JARVIS AI gateway or cloud speech", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
     }
 
@@ -534,6 +535,92 @@ class JarvisLaunchTest {
         } finally {
             JarvisNotificationListener.setDisclosureConsent(context, false)
         }
+    }
+
+    @Test
+    fun totalWithdrawalStorageFailureBlocksReadsForTheCurrentProcess() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val blocker = java.io.File(context.cacheDir, "notification-marker-parent-file")
+        val blockedDirectory = java.io.File(blocker, "cannot-create-child")
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false))
+            assertTrue(blocker.writeText("not a directory").let { blocker.isFile })
+
+            val failingContext = object : ContextWrapper(context) {
+                override fun getNoBackupFilesDir(): java.io.File = blockedDirectory
+
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    val backing = context.getSharedPreferences(name, mode)
+                    return object : SharedPreferences by backing {
+                        override fun edit(): SharedPreferences.Editor {
+                            val delegate = backing.edit()
+                            return object : SharedPreferences.Editor by delegate {
+                                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+                                    delegate.putBoolean(key, value)
+                                    return this
+                                }
+                                override fun commit(): Boolean = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            assertFalse("If both durable stores fail, withdrawal must report the failure",
+                JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            assertTrue("The failed preference write leaves stale acceptance in storage",
+                preferences.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false))
+            assertFalse("The process-local emergency gate must still block reads",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+        } finally {
+            blocker.delete()
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun interruptedAtomicWithdrawalArtifactsFailClosedUntilExplicitReconsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val marker = java.io.File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
+        val incompleteNew = java.io.File(marker.path + ".new")
+        val legacyBackup = java.io.File(marker.path + ".bak")
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(incompleteNew.writeText("partial withdrawal").let { incompleteNew.isFile })
+            assertFalse("An interrupted AtomicFile write must be treated as withdrawal",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+            incompleteNew.delete()
+
+            assertTrue(legacyBackup.writeText("legacy withdrawal").let { legacyBackup.isFile })
+            assertFalse("A legacy AtomicFile backup must also fail closed",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+
+            assertTrue("Explicit re-consent must clear all AtomicFile artifacts",
+                JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse(incompleteNew.exists())
+            assertFalse(legacyBackup.exists())
+            assertTrue(JarvisNotificationListener.hasDisclosureConsent(context))
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun notificationListenerServiceIsSystemBindableButNotExportedToOtherApps() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val component = ComponentName(context, JarvisNotificationListener::class.java)
+        val service = context.packageManager.getServiceInfo(component, 0)
+
+        assertFalse("Notification listener must not be exported to arbitrary apps", service.exported)
+        assertEquals(
+            "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+            service.permission
+        )
     }
 
     @Test
@@ -588,13 +675,18 @@ class JarvisLaunchTest {
     }
 
     @Test
-    fun failedConsentWithdrawalFailsClosedEvenWhenStoredConsentRemainsTrue() {
+    fun failedPreferenceWithdrawalSurvivesProcessRestartWithDurableMarker() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        val marker = java.io.File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
         try {
             assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
             assertTrue(preferences.getBoolean(key, false))
+            assertFalse("A fresh consent grant must remove any previous withdrawal marker", marker.exists())
 
             val failingContext = object : ContextWrapper(context) {
                 override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
@@ -618,16 +710,28 @@ class JarvisLaunchTest {
                 }
             }
 
-            assertFalse(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
-            // The simulated storage failure leaves the stale preference true; runtime denial
-            // must nevertheless prevent the service from using that value.
-            assertTrue(preferences.getBoolean(key, false))
+            // SharedPreferences refuses the write, but the independent AtomicFile tombstone
+            // succeeds. The API reports durable withdrawal rather than the failed preference write.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            assertTrue("Withdrawal marker must survive after the failed preference commit", marker.isFile)
+            assertTrue("The simulated failure leaves stale accepted preference behind", preferences.getBoolean(key, false))
             assertFalse(JarvisNotificationListener.hasDisclosureConsent(context))
+
+            // Simulate a fresh process: discard the volatile denial override and force the
+            // decision to be reconstructed from durable app-private state.
+            JarvisNotificationListener.resetInMemoryWithdrawalForTests()
+            assertFalse("Stale accepted preference must not resurrect consent after process death",
+                JarvisNotificationListener.hasDisclosureConsent(context))
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
                     "Review and accept the notification-access disclosure"
                 )
             )
+
+            // A new explicit owner consent is the only path that clears the tombstone.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse("Successful re-consent must remove the durable withdrawal marker", marker.exists())
+            assertTrue(JarvisNotificationListener.hasDisclosureConsent(context))
         } finally {
             JarvisNotificationListener.setDisclosureConsent(context, false)
         }
