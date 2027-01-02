@@ -135,9 +135,10 @@ class JarvisNotificationListener : NotificationListenerService() {
             val marker = AtomicFile(withdrawalMarker(context))
             var output: FileOutputStream? = null
             try {
-                output = marker.startWrite()
-                output.write(WITHDRAWAL_MARKER_CONTENT.toByteArray(Charsets.UTF_8))
-                marker.finishWrite(output)
+                val stream = marker.startWrite()
+                output = stream
+                stream.write(WITHDRAWAL_MARKER_CONTENT.toByteArray(Charsets.UTF_8))
+                marker.finishWrite(stream)
                 output = null
                 hasWithdrawalMarker(context)
             } catch (error: Exception) {
