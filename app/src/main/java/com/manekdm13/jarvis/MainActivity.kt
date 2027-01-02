@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
         val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
         val forceLocalSpeech = localOnly || offlineOnly
         if (forceLocalSpeech && !selectOfflineTtsVoice(text)) {
-            Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (localOnly) "Notification speech was kept local, but no on-device English or Urdu voice is installed." else "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
         }
         val playbackToken = playbackGenerationGate.begin()
@@ -1239,7 +1239,7 @@ private fun JarvisApp(
                         append("\n\n")
                     }
                     append("RECENT CONVERSATION:\n")
-                    append(messages.takeLast(20).joinToString("\n"))
+                    append(conversationPersistencePolicy.persistable(messages).takeLast(20).joinToString("\n"))
                 }
                 val localPrompt = buildString {
                     append(history.takeLast(8_000))
