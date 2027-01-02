@@ -1,6 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import android.util.AtomicFile
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
@@ -11,6 +12,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -37,6 +39,11 @@ class JarvisProcessDeathHarnessTest {
 
         val engine = JarvisTaskEngine(context)
         val workManager = WorkManager.getInstance(context)
+        val consentPreferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val withdrawalMarker = File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
         val task = engine.create("Host-orchestrated process death " + UUID.randomUUID())
         val uniqueName = JarvisTaskScheduler.uniqueWorkName(task.id)
         val request = OneTimeWorkRequestBuilder<JarvisTaskWorker>()
@@ -45,6 +52,17 @@ class JarvisProcessDeathHarnessTest {
             .build()
 
         try {
+            // Leave a stale accepted preference beside a durable withdrawal marker.
+            // The host will force-stop the app and a fresh process must still deny consent.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(consentPreferences.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false))
+            val atomicMarker = AtomicFile(withdrawalMarker)
+            val markerStream = atomicMarker.startWrite()
+            markerStream.write("host-process-death-withdrawal".toByteArray(Charsets.UTF_8))
+            atomicMarker.finishWrite(markerStream)
+            assertTrue(withdrawalMarker.isFile)
+            assertFalse(JarvisNotificationListener.hasDisclosureConsent(context))
+
             assertEquals(
                 JarvisTaskStatus.IN_PROGRESS,
                 engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)?.status
@@ -66,6 +84,11 @@ class JarvisProcessDeathHarnessTest {
         } catch (error: Throwable) {
             workManager.cancelUniqueWork(uniqueName)
             engine.delete(task.id)
+            AtomicFile(withdrawalMarker).delete()
+            consentPreferences.edit()
+                .putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false)
+                .commit()
+            JarvisNotificationListener.resetInMemoryWithdrawalForTests()
             throw error
         }
     }
@@ -89,7 +112,23 @@ class JarvisProcessDeathHarnessTest {
 
         val engine = JarvisTaskEngine(context)
         val workManager = WorkManager.getInstance(context)
+        val consentPreferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val withdrawalMarker = File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
         try {
+            assertTrue("The withdrawal marker must survive a real app process restart", withdrawalMarker.isFile)
+            assertFalse(
+                "A stale accepted preference must not restore consent in the new process",
+                JarvisNotificationListener.hasDisclosureConsent(context)
+            )
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+
             // MainActivity has already run its startup hook; this second reconciliation
             // verifies that startup recovery remains idempotent under KEEP semantics.
             val recovered = recoverInterruptedTasks(context, engine)
@@ -107,6 +146,11 @@ class JarvisProcessDeathHarnessTest {
             workManager.cancelUniqueWork(savedUniqueName).result.get(10, TimeUnit.SECONDS)
             engine.delete(savedTaskId)
             checkpoint.edit().clear().commit()
+            AtomicFile(withdrawalMarker).delete()
+            consentPreferences.edit()
+                .putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false)
+                .commit()
+            JarvisNotificationListener.resetInMemoryWithdrawalForTests()
         }
     }
 }
