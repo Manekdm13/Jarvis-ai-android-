@@ -538,6 +538,36 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun interruptedAtomicWithdrawalArtifactsFailClosedUntilExplicitReconsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val marker = java.io.File(
+            context.noBackupFilesDir,
+            JarvisNotificationListener.WITHDRAWAL_MARKER_FILE
+        )
+        val incompleteNew = java.io.File(marker.path + ".new")
+        val legacyBackup = java.io.File(marker.path + ".bak")
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(incompleteNew.writeText("partial withdrawal").let { incompleteNew.isFile })
+            assertFalse("An interrupted AtomicFile write must be treated as withdrawal",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+            incompleteNew.delete()
+
+            assertTrue(legacyBackup.writeText("legacy withdrawal").let { legacyBackup.isFile })
+            assertFalse("A legacy AtomicFile backup must also fail closed",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+
+            assertTrue("Explicit re-consent must clear all AtomicFile artifacts",
+                JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse(incompleteNew.exists())
+            assertFalse(legacyBackup.exists())
+            assertTrue(JarvisNotificationListener.hasDisclosureConsent(context))
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
     fun notificationListenerComponentMatchingRequiresExactFlattenedName() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val listener = ComponentName(context, JarvisNotificationListener::class.java)
