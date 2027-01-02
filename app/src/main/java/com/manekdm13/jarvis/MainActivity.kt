@@ -799,8 +799,8 @@ private fun JarvisApp(
                 throw IllegalStateException(memory.loadError ?: "Could not save the task update.")
             }
             messages = updated
-            }
-            if (voiceSessionActive) onSpeak(event.message)
+        }
+        if (voiceSessionActive) onSpeak(event.message)
         }
     }
 
