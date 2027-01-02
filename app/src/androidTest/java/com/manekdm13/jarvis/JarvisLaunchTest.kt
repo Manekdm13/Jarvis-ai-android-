@@ -2,7 +2,9 @@ package com.manekdm13.jarvis
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -572,6 +574,8 @@ class JarvisLaunchTest {
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
         try {
+            // Reset the in-process withdrawal override so this test exercises a corrupted stored value.
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
             assertTrue(preferences.edit().putString(key, "invalid-consent-state").commit())
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
@@ -579,7 +583,44 @@ class JarvisLaunchTest {
                 )
             )
         } finally {
-            preferences.edit().remove(key).commit()
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun failedConsentWithdrawalFailsClosedEvenWhenStoredConsentRemainsTrue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(key, false))
+
+            val failingContext = object : ContextWrapper(context) {
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    val backing = context.getSharedPreferences(name, mode)
+                    return object : SharedPreferences by backing {
+                        override fun edit(): SharedPreferences.Editor {
+                            val delegate = backing.edit()
+                            return object : SharedPreferences.Editor by delegate {
+                                override fun commit(): Boolean = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            assertFalse(JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            // The simulated storage failure leaves the stale preference true; runtime denial
+            // must nevertheless prevent the service from using that value.
+            assertTrue(preferences.getBoolean(key, false))
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
         }
     }
 

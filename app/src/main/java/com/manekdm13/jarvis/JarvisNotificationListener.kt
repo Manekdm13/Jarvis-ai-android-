@@ -53,6 +53,9 @@ class JarvisNotificationListener : NotificationListenerService() {
         private data class Notice(val key: String, val packageName: String, val title: String, val text: String, val time: Long)
         private val lock = Any()
         private val recent = mutableListOf<Notice>()
+        // A failed withdrawal must still close the collector for this process lifetime.
+        // A later successful explicit consent decision is the only operation that resets it.
+        private var processConsentDenied = false
         internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
 
         /**
@@ -85,16 +88,24 @@ class JarvisNotificationListener : NotificationListenerService() {
                     .putBoolean(CONSENT_PREFERENCE_KEY, accepted)
                     .commit()
             }.getOrDefault(false)
-            // Consent changes invalidate every notification collected under the previous state.
-            // Clear even when persistence fails so this process fails closed.
+            if (saved) {
+                processConsentDenied = !accepted
+            } else if (!accepted) {
+                // Preferences may still say "accepted"; never trust that stale value after
+                // an unsuccessful withdrawal during this process lifetime.
+                processConsentDenied = true
+            }
             recent.clear()
             saved
         }
 
-        private fun hasDisclosureConsentLocked(context: Context): Boolean = runCatching {
-            context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-                .getBoolean(CONSENT_PREFERENCE_KEY, false)
-        }.getOrDefault(false)
+        private fun hasDisclosureConsentLocked(context: Context): Boolean {
+            if (processConsentDenied) return false
+            return runCatching {
+                context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+                    .getBoolean(CONSENT_PREFERENCE_KEY, false)
+            }.getOrDefault(false)
+        }
 
         fun digest(context: Context): String = synchronized(lock) {
             if (!hasDisclosureConsentLocked(context)) {
