@@ -538,6 +538,49 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun totalWithdrawalStorageFailureBlocksReadsForTheCurrentProcess() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val blocker = java.io.File(context.cacheDir, "notification-marker-parent-file")
+        val blockedDirectory = java.io.File(blocker, "cannot-create-child")
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false))
+            assertTrue(blocker.writeText("not a directory").let { blocker.isFile })
+
+            val failingContext = object : ContextWrapper(context) {
+                override fun getNoBackupFilesDir(): java.io.File = blockedDirectory
+
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    val backing = context.getSharedPreferences(name, mode)
+                    return object : SharedPreferences by backing {
+                        override fun edit(): SharedPreferences.Editor {
+                            val delegate = backing.edit()
+                            return object : SharedPreferences.Editor by delegate {
+                                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+                                    delegate.putBoolean(key, value)
+                                    return this
+                                }
+                                override fun commit(): Boolean = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            assertFalse("If both durable stores fail, withdrawal must report the failure",
+                JarvisNotificationListener.setDisclosureConsent(failingContext, false))
+            assertTrue("The failed preference write leaves stale acceptance in storage",
+                preferences.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false))
+            assertFalse("The process-local emergency gate must still block reads",
+                JarvisNotificationListener.hasDisclosureConsent(context))
+        } finally {
+            blocker.delete()
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
     fun interruptedAtomicWithdrawalArtifactsFailClosedUntilExplicitReconsent() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = java.io.File(
