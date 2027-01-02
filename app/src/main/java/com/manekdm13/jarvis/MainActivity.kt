@@ -738,6 +738,15 @@ private fun JarvisApp(
         })
     }
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
+    val conversationPersistencePolicy = remember { ConversationPersistencePolicy() }
+
+    fun persistConversation(updated: List<String>): Boolean {
+        val persistable = conversationPersistencePolicy.persistable(updated)
+        val saved = memory.save(persistable)
+        memoryError = memory.loadError
+        memoryEntries = persistable
+        return saved
+    }
 
     fun record(question: String, reply: String) {
         // Voice turns persist their user message before AI work starts. Avoid writing
@@ -746,9 +755,19 @@ private fun JarvisApp(
             else messages + "YOU: $question"
         val updated = (withQuestion + "JARVIS: $reply").takeLast(100)
         messages = updated
-        memory.save(updated)
-        memoryError = memory.loadError
-        memoryEntries = updated
+        persistConversation(updated)
+        onSpeak(reply)
+    }
+
+    fun recordEphemeral(question: String, reply: String) {
+        // Notification content may be displayed and spoken for this live session,
+        // but must never enter encrypted conversation history or a later save.
+        val userLine = "YOU: $question"
+        val assistantLine = "JARVIS: $reply"
+        val withQuestion = if (messages.lastOrNull() == userLine) messages else messages + userLine
+        val updated = (withQuestion + assistantLine).takeLast(100)
+        conversationPersistencePolicy.markTransient(listOf(userLine, assistantLine))
+        messages = updated
         onSpeak(reply)
     }
 
@@ -771,14 +790,12 @@ private fun JarvisApp(
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
         if (line !in messages) {
             val updated = (messages + line).takeLast(100)
-            if (!memory.save(updated)) {
+            if (!persistConversation(updated)) {
                 memoryError = memory.loadError
                 throw IllegalStateException(memory.loadError ?: "Could not save the task update.")
             }
             messages = updated
-            memoryError = memory.loadError
-            memoryEntries = updated
-        }
+            }
             if (voiceSessionActive) onSpeak(event.message)
         }
     }
@@ -1074,7 +1091,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("check notifications", "read notifications", "show notifications", "summarize notifications") -> {
-                record(question, JarvisNotificationListener.digest(context))
+                recordEphemeral(question, JarvisNotificationListener.digest(context))
                 return
             }
             normalizedCommand == "scroll down" -> {
@@ -1346,8 +1363,6 @@ private fun JarvisApp(
             throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
         }
         messages = updated
-        memoryError = memory.loadError
-        memoryEntries = updated
         input = spoken
         sendMessage()
     }
