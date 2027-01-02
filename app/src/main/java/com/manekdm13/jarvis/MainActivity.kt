@@ -22,6 +22,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -327,6 +330,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             JarvisApp(
+                lifecycleOwner = this@MainActivity,
                 onSpeak = { speak(it) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
@@ -577,6 +581,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun JarvisApp(
+    lifecycleOwner: LifecycleOwner,
     onSpeak: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
@@ -660,6 +665,23 @@ private fun JarvisApp(
     var accessibilityConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisAccessibilityService.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
     var showNotificationDisclosure by remember { mutableStateOf(false) }
     var notificationConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
+    var notificationSystemAccessEnabled by remember(context) {
+        mutableStateOf(JarvisNotificationListener.isNotificationAccessEnabled(context))
+    }
+    DisposableEffect(lifecycleOwner, settings, context) {
+        val refreshNotificationAccessState = {
+            notificationConsentAccepted = runCatching {
+                settings.getBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false)
+            }.getOrDefault(false)
+            notificationSystemAccessEnabled = JarvisNotificationListener.isNotificationAccessEnabled(context)
+        }
+        refreshNotificationAccessState()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshNotificationAccessState()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
     LaunchedEffect(selectedTab) {
@@ -1443,15 +1465,27 @@ private fun JarvisApp(
                             Text("NOTIFICATION ACCESS & PRIVACY", color = Color(0xFFE2E2E2), style = MaterialTheme.typography.labelMedium)
                             Text("Optional notification access reads app names, titles and preview text. JARVIS keeps up to 30 recent notifications in process memory only and includes them in chat only when you directly ask it to check notifications.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
                             Text("If Online AI mode is enabled, the requested digest may be sent to your configured AI provider. Offline-only mode blocks JARVIS-owned network AI. You can disable notification access in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                when {
+                                    !notificationConsentAccepted -> "Status: JARVIS notification disclosure is not accepted; reading is blocked."
+                                    !notificationSystemAccessEnabled -> "Status: disclosure is accepted, but Android notification access is off; reading is blocked."
+                                    else -> "Status: disclosure is accepted and Android notification access is enabled."
+                                },
+                                color = Color(0xFFC8C8C8),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             TextButton(onClick = { showNotificationDisclosure = true }) {
                                 Text(if (notificationConsentAccepted) "Review notification-access consent" else "Review & consent to optional notification access")
                             }
                             if (notificationConsentAccepted) {
                                 TextButton(onClick = {
                                     val saved = JarvisNotificationListener.setDisclosureConsent(context, false)
-                                    if (saved) {
-                                        notificationConsentAccepted = false
-                                        JarvisNotificationListener.digest(context)
+                                    // Close the in-memory UI gate immediately even if persistence reports failure.
+                                    notificationConsentAccepted = false
+                                    notificationSystemAccessEnabled = JarvisNotificationListener.isNotificationAccessEnabled(context)
+                                    JarvisNotificationListener.digest(context)
+                                    if (!saved) {
+                                        gatewayTestStatus = "Notification-access consent withdrawal could not be saved. Reading is blocked in this session; also disable JARVIS in Android notification-access settings."
                                     }
                                 }) { Text("Withdraw notification-access consent") }
                             }
@@ -1923,6 +1957,15 @@ private fun JarvisApp(
                                 color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
+                            Text(
+                                if (notificationSystemAccessEnabled) {
+                                    "Android notification-listener access: enabled."
+                                } else {
+                                    "Android notification-listener access: disabled."
+                                },
+                                color = Color(0xFFC8C8C8),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             OutlinedButton(
                                 onClick = { showAccessibilityDisclosure = true },
                                 modifier = Modifier.fillMaxWidth(),
@@ -2248,6 +2291,7 @@ private fun JarvisApp(
                     val saved = JarvisNotificationListener.setDisclosureConsent(context, true)
                     if (saved) {
                         notificationConsentAccepted = true
+                        notificationSystemAccessEnabled = JarvisNotificationListener.isNotificationAccessEnabled(context)
                         showNotificationDisclosure = false
                         runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.onFailure { error ->
                             gatewayTestStatus = "Could not open Android notification settings: " + (error.message ?: "unknown error")

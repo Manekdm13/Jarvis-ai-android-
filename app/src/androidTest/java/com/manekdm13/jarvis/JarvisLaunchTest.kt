@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
@@ -526,6 +527,38 @@ class JarvisLaunchTest {
             assertTrue(
                 JarvisNotificationListener.digest(context).startsWith(
                     "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
+    fun notificationListenerComponentMatchingRequiresExactFlattenedName() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val listener = ComponentName(context, JarvisNotificationListener::class.java)
+        val other = ComponentName("com.example.other", "com.example.other.Listener")
+        val impostor = ComponentName(listener.packageName, listener.className + "Suffix")
+        val enabled = "${other.flattenToString()}:${listener.flattenToString()}"
+
+        assertTrue(JarvisNotificationListener.isListenerComponentEnabled(enabled, listener))
+        assertFalse(JarvisNotificationListener.isListenerComponentEnabled(impostor.flattenToString(), listener))
+        assertFalse(JarvisNotificationListener.isListenerComponentEnabled(null, listener))
+    }
+
+    @Test
+    fun notificationDigestRequiresAndroidListenerPermissionInAdditionToDisclosureConsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertFalse(
+                "Fresh emulator must not silently pre-grant notification-listener access",
+                JarvisNotificationListener.isNotificationAccessEnabled(context)
+            )
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Enable JARVIS notification access in Android Settings"
                 )
             )
         } finally {

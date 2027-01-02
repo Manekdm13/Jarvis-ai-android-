@@ -1,6 +1,10 @@
 package com.manekdm13.jarvis
 
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.text.SimpleDateFormat
@@ -14,7 +18,7 @@ class JarvisNotificationListener : NotificationListenerService() {
         synchronized(lock) {
             // Check consent before reading notification text, and keep extraction +
             // insertion serialized with withdrawal so no content crosses the gate.
-            if (!hasDisclosureConsentLocked(this)) {
+            if (!hasDisclosureConsentLocked(this) || !isNotificationAccessEnabled(this)) {
                 recent.clear()
                 return@synchronized
             }
@@ -51,6 +55,29 @@ class JarvisNotificationListener : NotificationListenerService() {
         private val recent = mutableListOf<Notice>()
         internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
 
+        /**
+         * Read the system-owned listener grant independently from the app's disclosure consent.
+         * Android exposes the supported query from API 27; API 26 falls back to the secure
+         * enabled-listener component list because the app still supports API 26.
+         */
+        fun isNotificationAccessEnabled(context: Context): Boolean = runCatching {
+            val component = ComponentName(context, JarvisNotificationListener::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.isNotificationListenerAccessGranted(component) == true
+            } else {
+                isListenerComponentEnabled(
+                    Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners"),
+                    component
+                )
+            }
+        }.getOrDefault(false)
+
+        internal fun isListenerComponentEnabled(enabledListeners: String?, component: ComponentName): Boolean =
+            enabledListeners.orEmpty().split(':').any { entry ->
+                ComponentName.unflattenFromString(entry.trim()) == component
+            }
+
         fun setDisclosureConsent(context: Context, accepted: Boolean): Boolean = synchronized(lock) {
             val saved = runCatching {
                 context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
@@ -73,6 +100,10 @@ class JarvisNotificationListener : NotificationListenerService() {
             if (!hasDisclosureConsentLocked(context)) {
                 recent.clear()
                 return@synchronized "Review and accept the notification-access disclosure before reading notifications."
+            }
+            if (!isNotificationAccessEnabled(context)) {
+                recent.clear()
+                return@synchronized "Enable JARVIS notification access in Android Settings before reading notifications."
             }
             if (recent.isEmpty()) return@synchronized "No notifications observed since notification access was enabled."
             val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
