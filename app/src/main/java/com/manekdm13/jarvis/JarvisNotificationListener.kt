@@ -139,7 +139,7 @@ class JarvisNotificationListener : NotificationListenerService() {
                 output.write(WITHDRAWAL_MARKER_CONTENT.toByteArray(Charsets.UTF_8))
                 marker.finishWrite(output)
                 output = null
-                withdrawalMarker(context).isFile && withdrawalMarker(context).length() > 0L
+                hasWithdrawalMarker(context)
             } catch (error: Exception) {
                 output?.let(marker::failWrite)
                 false
@@ -149,11 +149,21 @@ class JarvisNotificationListener : NotificationListenerService() {
         private fun clearWithdrawalMarker(context: Context): Boolean = runCatching {
             val markerFile = withdrawalMarker(context)
             AtomicFile(markerFile).delete()
-            !markerFile.exists()
+            !hasWithdrawalMarker(context)
         }.getOrDefault(false)
 
+        private fun hasWithdrawalMarker(context: Context): Boolean = runCatching {
+            val marker = withdrawalMarker(context)
+            // Treat AtomicFile's base, legacy backup, and in-progress new file as
+            // evidence of withdrawal. A crash during the atomic rename must not
+            // turn an incomplete marker into permission to read notifications.
+            marker.exists() ||
+                File(marker.path + ".bak").exists() ||
+                File(marker.path + ".new").exists()
+        }.getOrDefault(true)
+
         private fun hasDisclosureConsentLocked(context: Context): Boolean {
-            if (processConsentDenied || withdrawalMarker(context).exists()) return false
+            if (processConsentDenied || hasWithdrawalMarker(context)) return false
             return runCatching {
                 context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
                     .getBoolean(CONSENT_PREFERENCE_KEY, false)
